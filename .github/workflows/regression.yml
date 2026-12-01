@@ -5,8 +5,9 @@ name: Regression
 # Supabase and the backend API. Never touches a hosted or production database.
 #
 # Secrets needed (names only):
-#   BACKEND_REPO_TOKEN  read access to abdulhasibn/autoLeadBackend (the repo may
-#                       be private; the default GITHUB_TOKEN cannot read it).
+#   BACKEND_REPO_TOKEN  read access (Contents) to abdulhasibn/autoLeadBackend and
+#                       abdulhasibn/wheels-experts-web (private repos; the default
+#                       GITHUB_TOKEN cannot read them).
 on:
   pull_request:
     branches: [main]
@@ -15,6 +16,10 @@ on:
     inputs:
       backend_ref:
         description: Backend ref to test against
+        default: dev
+        required: false
+      site_ref:
+        description: Public site (wheels-experts-web) ref to test against
         default: dev
         required: false
 
@@ -28,6 +33,9 @@ permissions:
 env:
   BACKEND_REPO: abdulhasibn/autoLeadBackend
   BACKEND_REF: ${{ inputs.backend_ref || 'dev' }}
+  # Public site, started by Playwright's webServer for the "site" project.
+  SITE_REPO: abdulhasibn/wheels-experts-web
+  SITE_REF: ${{ inputs.site_ref || 'dev' }}
 
 jobs:
   unit:
@@ -71,6 +79,8 @@ jobs:
       AUTH_TRUST_HOST: 'true'
       API_BASE_URL: http://localhost:3000
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3000
+      # playwright.config.ts starts the site from here.
+      SITE_DIR: site
     steps:
       - name: Checkout frontend
         uses: actions/checkout@v5
@@ -83,6 +93,14 @@ jobs:
           token: ${{ secrets.BACKEND_REPO_TOKEN }}
           path: backend
 
+      - name: Checkout public site
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.SITE_REPO }}
+          ref: ${{ env.SITE_REF }}
+          token: ${{ secrets.BACKEND_REPO_TOKEN }}
+          path: site
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 
@@ -94,6 +112,7 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             backend/pnpm-lock.yaml
+            site/pnpm-lock.yaml
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -101,6 +120,16 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: pnpm install --frozen-lockfile
+
+      - name: Install and build public site
+        working-directory: site
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:3000
+          NEXT_PUBLIC_STAFF_PORTAL_URL: http://localhost:3001
+          SITE_ENV: dev
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
 
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium
