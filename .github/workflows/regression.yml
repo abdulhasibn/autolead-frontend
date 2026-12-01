@@ -79,8 +79,6 @@ jobs:
       AUTH_TRUST_HOST: 'true'
       API_BASE_URL: http://localhost:3000
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3000
-      # playwright.config.ts starts the site from here.
-      SITE_DIR: site
     steps:
       - name: Checkout frontend
         uses: actions/checkout@v5
@@ -121,13 +119,17 @@ jobs:
         working-directory: backend
         run: pnpm install --frozen-lockfile
 
+      # Moved out of the frontend folder first: the CRM build type-checks every
+      # .ts file under it. playwright.config.ts starts the site from SITE_DIR.
       - name: Install and build public site
-        working-directory: site
         env:
           NEXT_PUBLIC_API_URL: http://localhost:3000
           NEXT_PUBLIC_STAFF_PORTAL_URL: http://localhost:3001
           SITE_ENV: dev
         run: |
+          mv site "$RUNNER_TEMP/site"
+          echo "SITE_DIR=$RUNNER_TEMP/site" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/site"
           pnpm install --frozen-lockfile
           pnpm build
 
