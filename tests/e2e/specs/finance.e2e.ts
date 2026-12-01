@@ -9,6 +9,8 @@ import { dialog, pick, toast } from "../support/ui"
 // test that fails on a known bug must not skip the rest.
 
 const today = () => new Date().toISOString().slice(0, 10)
+// The run prefix is shared by retries, so notes looked up by text need their own suffix.
+const uniq = () => Math.random().toString(36).slice(2, 8)
 
 async function unlock(page: Page, key: string) {
   await page.goto("/finance/unlock")
@@ -143,7 +145,7 @@ test.describe("finance", () => {
 
   test("@regression FIN-08 edit a business (no-car) entry", async ({ page, api, e2e }) => {
     const fin = await finSession(api, e2e.financeKey)
-    const note = `Note ${e2e.prefix} edit-me`
+    const note = `Note ${e2e.prefix} edit-me ${uniq()}`
     await api.ok("POST", "/finance/entries", { kind: "expense", amount: 777, entryDate: today(), vehicleId: null, purpose: null, note }, fin)
     await unlock(page, e2e.financeKey)
     await page.goto("/finance/entries")
@@ -163,7 +165,7 @@ test.describe("finance", () => {
   test("@regression FIN-08b delete an entry (soft)", async ({ page, api, e2e, db }) => {
     const fin = await finSession(api, e2e.financeKey)
     // Unique per execution: the prefix is per run, so --repeat-each would otherwise leave several matching rows.
-    const note = `Note ${e2e.prefix} delete-me ${Math.random().toString(36).slice(2, 8)}`
+    const note = `Note ${e2e.prefix} delete-me ${uniq()}`
     const entry = await api.ok("POST", "/finance/entries", { kind: "expense", amount: 555, entryDate: today(), vehicleId: null, purpose: null, note }, fin)
     await unlock(page, e2e.financeKey)
     await page.goto("/finance/entries")
@@ -556,7 +558,8 @@ test.describe("finance", () => {
     expect(money.refundsOwed).toEqual([])
     expect(await duesRefunds(api, fin, v.id)).toEqual([])
     await page.goto("/finance/reports?tab=dues")
-    await expect(page.getByText("Who owes whom")).toBeVisible()
+    // Scoped to main: while the page streams in, React keeps a hidden copy outside it.
+    await expect(page.getByRole("main").getByText("Who owes whom")).toBeVisible()
     await expect(page.getByRole("row").filter({ hasText: v.registrationNumber })).toHaveCount(0)
     expect(await flow()).toBe(flowBefore + 50000)
   })
@@ -646,7 +649,7 @@ test.describe("finance", () => {
     const a = await bookLead(api, e2e, v.id)
     const b = await bookLead(api, e2e, v.id)
     const fin = await finSession(api, e2e.financeKey)
-    const note = `Note ${e2e.prefix} wrong-lead`
+    const note = `Note ${e2e.prefix} wrong-lead ${uniq()}`
     await api.ok("POST", "/finance/entries", { kind: "income", amount: 50000, entryDate: today(), tagIds: [], vehicleId: v.id, purpose: "sale", leadId: a.id, note }, fin)
     await api.ok("POST", `/finance/vehicles/${v.id}/sale`, { finalisedPrice: 500000, soldOn: today(), leadId: a.id }, fin)
     const before = await carMoney(api, fin, v.id)
@@ -673,7 +676,7 @@ test.describe("finance", () => {
     const v = await api.createVehicle(e2e.prefix, { acquisitionType: "dealership_purchase" })
     const a = await bookLead(api, e2e, v.id)
     const fin = await finSession(api, e2e.financeKey)
-    const noteA = `Note ${e2e.prefix} unassigned-30`
+    const noteA = `Note ${e2e.prefix} unassigned-30 ${uniq()}`
     const first = await api.ok("POST", "/finance/entries", { kind: "income", amount: 30000, entryDate: today(), tagIds: [], vehicleId: v.id, purpose: "sale", leadId: a.id, note: noteA }, fin)
     const second = await buyerToken(api, fin, v.id, a.id, 20000)
     for (const e of [first, second]) await api.ok("PATCH", `/finance/entries/${e.id}`, { leadId: null }, fin)
@@ -905,7 +908,10 @@ test.describe("finance", () => {
     test.skip(!process.env.CI && !process.env.E2E_ALLOW_FINANCE_KEY_CHANGE, "rotates the shared vault key")
     const fin = await finSession(api, e2e.financeKey)
     const { financeKey } = await api.ok("POST", "/finance/vault/change-key", { currentKey: e2e.financeKey }, fin)
-    expect((await api.call("POST", "/finance/unlock", { financeKey: e2e.financeKey })).status).toBe(401)
+    // A wrong key is 422 INVALID_FINANCE_KEY (api.md, Finance > Lockout), not 401.
+    const old = await api.call<{ error: { code: string } }>("POST", "/finance/unlock", { financeKey: e2e.financeKey })
+    expect(old.status).toBe(422)
+    expect(old.body.error.code).toBe("INVALID_FINANCE_KEY")
     expect((await api.call("POST", "/finance/unlock", { financeKey })).status).toBe(200)
     process.env.E2E_FINANCE_KEY = financeKey
   })
