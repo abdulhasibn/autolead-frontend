@@ -23,7 +23,9 @@ First end-to-end run of `regression.yml` in CI (after PR #113 fixed its setup): 
 Known risk, not failing yet: FIN-17 rotates the vault key and FIN-19 locks unlocking for 15 minutes while the `chromium` project runs in parallel. LEAD-18 (leads.e2e.ts) unlocks finance with `E2E_FINANCE_KEY`, so it fails if it runs after either of them.
 
 ### Results
-See the PR for the re-dispatched gate runs.
+Gate run [46596520941](https://github.com/abdulhasibn/autolead-frontend/actions/runs/46596520941) on this branch: green. Shard 1: 106 passed, 1 flaky, 2 skipped; shard 2: 106 passed, 2 flaky. All six failures above now pass. Flaky (passed on retry):
+- OWN-10 `_` and `"`: the open `removeChild` crash above.
+- AUTH-08 (`/finance` redirects to login and back): the CRM server logged `[auth] decryption operation failed` on the first try (a session cookie it couldn't decrypt). Not investigated yet.
 
 ---
 
