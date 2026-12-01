@@ -69,7 +69,19 @@ export async function signIn(page: Page, email: string, password: string): Promi
   await expect(page).toHaveURL(/\/(dashboard|leads)/)
 }
 
-type TestFixtures = {
+/** Options set per project in playwright.config.ts. */
+export type E2EOptions = {
+  /**
+   * Round-trip latency (ms) added to every page, chromium only, so a localhost
+   * build behaves like a deployed one. Races between in-flight requests
+   * (drafts typed before the session loads, sign-out vs. prefetches) only show
+   * with real latency. The `chromium-slow-network` project sets it; the
+   * E2E_LATENCY_MS env var sets it for every project.
+   */
+  latencyMs: number
+}
+
+type TestFixtures = E2EOptions & {
   /** Uncaught page errors and console errors collected during the test. */
   consoleErrors: string[]
 }
@@ -78,6 +90,27 @@ type WorkerFixtures = {
   api: Api
   salesApi: Api
   db: typeof db
+}
+
+const throttled = new WeakMap<Page, Promise<void>>()
+
+/** Chromium network emulation: adds `latency` ms to every request of `page`. Once per page. */
+function throttle(page: Page, latency: number): Promise<void> {
+  let done = throttled.get(page)
+  if (!done) {
+    done = (async () => {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send("Network.enable")
+      await cdp.send("Network.emulateNetworkConditions", {
+        offline: false,
+        latency,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+      })
+    })()
+    throttled.set(page, done)
+  }
+  return done
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
@@ -91,7 +124,12 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { scope: "worker" },
   ],
   db: [async ({}, provide) => provide(db), { scope: "worker" }],
-  context: async ({ context }, provide) => {
+  latencyMs: [Number(process.env.E2E_LATENCY_MS ?? 0), { option: true }],
+  context: async ({ context, browserName, latencyMs }, provide) => {
+    // Pages opened later (a second tab) get the same latency.
+    if (latencyMs > 0 && browserName === "chromium") {
+      context.on("page", (p) => void throttle(p, latencyMs))
+    }
     // Test visits must not land in the public site's visitor analytics
     // (web_sessions / web_events). Drop the beacon and its fetch fallback.
     await context.addInitScript(() => {
@@ -102,7 +140,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await context.route("**/public/events", (route) => route.fulfill({ status: 204, body: "" }))
     await provide(context)
   },
-  page: async ({ page }, provide) => {
+  page: async ({ page, browserName, latencyMs }, provide) => {
+    if (latencyMs > 0 && browserName === "chromium") await throttle(page, latencyMs)
     // `next dev` floats its dev-tools badge, and dev builds float the
     // TanStack Query devtools button, over the bottom corners where dialogs
     // keep their primary button. Hide both (test-side only).

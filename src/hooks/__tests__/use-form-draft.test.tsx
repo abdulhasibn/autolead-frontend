@@ -136,6 +136,33 @@ describe("edits made before drafts are ready", () => {
     )
   })
 
+  it("saves an early edit even when the form was closed before the session loaded", async () => {
+    userId = undefined
+    const hook = renderHook(({ open }) => useDraftedForm(open), { initialProps: { open: true } })
+    act(() => hook.result.current.form.setValue("name", "Typed then closed"))
+    hook.rerender({ open: false })
+
+    userId = "user-1"
+    hook.rerender({ open: false })
+
+    await waitFor(async () =>
+      expect((await getDraft<Values>("u:user-1:vehicle:create"))?.values.name).toBe("Typed then closed")
+    )
+  })
+
+  it("an early edit on a closed form never overwrites a stored draft", async () => {
+    await putDraft("u:user-1:vehicle:create", { name: "Stored", km: "1" })
+    userId = undefined
+    const hook = renderHook(({ open }) => useDraftedForm(open), { initialProps: { open: true } })
+    act(() => hook.result.current.form.setValue("name", "Early"))
+    hook.rerender({ open: false })
+
+    userId = "user-1"
+    hook.rerender({ open: false })
+    await new Promise((r) => setTimeout(r, 100))
+    expect((await getDraft<Values>("u:user-1:vehicle:create"))?.values.name).toBe("Stored")
+  })
+
   it("restores a stored draft instead of saving over it", async () => {
     await putDraft("u:user-1:vehicle:create", { name: "Stored", km: "1" })
     userId = undefined

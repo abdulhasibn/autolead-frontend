@@ -60,11 +60,12 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
   /** Set by clear(): nothing more is saved until the form opens again. */
   const suppressed = useRef(false)
   /**
-   * An edit came in before drafts could be saved: the key was still null (the
-   * session hadn't loaded yet, which takes a while on a slow network) or the
-   * stored draft was still loading. Saved once the engine is ready.
+   * The latest edit made before drafts could be saved: the key was still null
+   * (the client hadn't fetched the session yet, which takes a second or two on
+   * a deployed build) or the stored draft was still loading. Saved once the
+   * key is known and no stored draft exists, even if the form closed first.
    */
-  const missed = useRef(false)
+  const early = useRef<{ values: T; step?: number } | null>(null)
   const latest = useRef({ key, read, apply, restart, step })
   useLayoutEffect(() => {
     latest.current = { key, read, apply, restart, step }
@@ -84,7 +85,7 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
     (values: T) => {
       if (suppressed.current) return
       if (!ready.current || !latest.current.key) {
-        missed.current = true
+        early.current = { values, step: latest.current.step }
         return
       }
       pending.current = { values, step: latest.current.step }
@@ -106,8 +107,8 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
       setRestoredAt(record ? record.updatedAt : null)
       ready.current = true
       // A stored draft wins; otherwise keep what was typed while we waited.
-      const typedWhileLoading = missed.current && !record
-      missed.current = false
+      const typedWhileLoading = !!early.current && !record
+      early.current = null
       if (typedWhileLoading) schedule(latest.current.read())
     })
     return () => {
@@ -117,10 +118,20 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
     }
   }, [open, key, flush, schedule])
 
-  // Edits from an earlier opening don't carry over.
+  // Closed before it was ready (typed, then closed before the session
+  // loaded): save that edit once the key is known, unless a draft exists.
   useEffect(() => {
-    if (!open) missed.current = false
-  }, [open])
+    const snapshot = early.current
+    if (open || !key || !snapshot) return
+    early.current = null
+    let cancelled = false
+    void getDraft<T>(key).then((record) => {
+      if (!cancelled && !record && !suppressed.current) void putDraft(key, snapshot.values, snapshot.step)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, key])
 
   // A step change alone is worth saving (user moved on to the next page).
   useEffect(() => {
@@ -161,12 +172,14 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
     clear: useCallback(() => {
       suppressed.current = true
       pending.current = null
+      early.current = null
       if (timer.current) clearTimeout(timer.current)
       setRestoredAt(null)
       if (latest.current.key) void deleteDraft(latest.current.key)
     }, []),
     discard: useCallback(() => {
       pending.current = null
+      early.current = null
       if (timer.current) clearTimeout(timer.current)
       setRestoredAt(null)
       if (latest.current.key) void deleteDraft(latest.current.key)
