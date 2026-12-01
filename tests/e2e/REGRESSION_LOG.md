@@ -6,6 +6,29 @@ Status values: **open** (failing, not yet picked up) · **in progress** (fix PR 
 
 ---
 
+## 2026-12-01: first full CI regression run (gate run 46589466347)
+
+First end-to-end run of `regression.yml` in CI (after PR #113 fixed its setup): 207 passed, 6 failed, 1 flaky. Triage and fixes, branch `fix/regression-gate-failures`:
+
+| Case | Cause | Kind | Fix |
+|---|---|---|---|
+| FIN-30 | `getByText("Who owes whom")` also matched the hidden copy React keeps outside `<main>` while the page streams in (strict-mode violation) | stale test | scoped to `getByRole("main")` |
+| FIN-34 | Two leads in the run had the same name (`Lead <prefix> <4 digits>`, ~900 leads per run), so the lead picker showed two matches. On retry, the note `Note <prefix> wrong-lead` matched the first attempt's entry too | stale test | lead and owner names use 6 random digits; notes looked up by text (FIN-08, 08b, 34, 35) get a per-attempt suffix |
+| FIN-17 | A wrong finance key is `422 INVALID_FINANCE_KEY` (api.md, Finance > Lockout), the test expected 401. Its retries then failed because the first attempt had already rotated the key | stale test | expects 422 + `INVALID_FINANCE_KEY` |
+| WEB-12 | CI built the site with `NEXT_PUBLIC_STAFF_PORTAL_URL=http://localhost:3001`; the site links to that value as is (its default is `https://app.wheelsexperts.in/login`) | CI env | workflow sets `http://localhost:3001/login` |
+| AUTH-16 | Real bug FN-3 ([fe#34](https://github.com/abdulhasibn/autolead-frontend/issues/34)): the login form showed "Invalid email or password" for every failure, and the banner had no `role="alert"` | app bug | sign-in calls throw `ApiUnavailableError` (code `api_unavailable`) on a network error, timeout or 5xx; the form maps it to "Can't reach the server right now"; other non-credential errors show a server error; banner is `role="alert"`. Unit tests: `src/lib/__tests__/login-error.test.ts` |
+| DRAFT-06 | `waitForDraft` returned as soon as the step-1 draft existed, so the reload could beat the debounced save holding the budget and step | stale test (race) | waits with `waitForDraftWith(..., /6,?50,?000/)` |
+| OWN-10 `%` / `_` (flaky, passed on retry) | **open**: client-side React crash `NotFoundError: Failed to execute 'removeChild' on 'Node'` right after typing in the search ~0.4 s after load; `error.tsx` then shows "Couldn't load owners". Backend is fine (the term becomes "no search"). Likely a hydration/streaming race with `<RoutePending>` swapping the data area for its skeleton | app bug (not fixed here) | none yet; needs an issue and a repro |
+
+Known risk, not failing yet: FIN-17 rotates the vault key and FIN-19 locks unlocking for 15 minutes while the `chromium` project runs in parallel. LEAD-18 (leads.e2e.ts) unlocks finance with `E2E_FINANCE_KEY`, so it fails if it runs after either of them.
+
+### Results
+Gate run [46596520941](https://github.com/abdulhasibn/autolead-frontend/actions/runs/46596520941) on this branch: green. Shard 1: 106 passed, 1 flaky, 2 skipped; shard 2: 106 passed, 2 flaky. All six failures above now pass. Flaky (passed on retry):
+- OWN-10 `_` and `"`: the open `removeChild` crash above.
+- AUTH-08 (`/finance` redirects to login and back): the CRM server logged `[auth] decryption operation failed` on the first try (a session cookie it couldn't decrypt). Not investigated yet.
+
+---
+
 ## 2026-11-24 (final branches): BE-77 follow-up cases FIN-34 to FIN-37
 
 ### Suite changes

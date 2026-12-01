@@ -124,7 +124,8 @@ jobs:
       - name: Install and build public site
         env:
           NEXT_PUBLIC_API_URL: http://localhost:3000
-          NEXT_PUBLIC_STAFF_PORTAL_URL: http://localhost:3001
+          # Full sign-in URL, as in production (the site links to it as is; WEB-12).
+          NEXT_PUBLIC_STAFF_PORTAL_URL: http://localhost:3001/login
           SITE_ENV: dev
         run: |
           mv site "$RUNNER_TEMP/site"
