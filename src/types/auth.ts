@@ -38,5 +38,7 @@ declare module "next-auth/jwt" {
     avatarUrl: string | null
     roles: UserRole[]
     error?: "RefreshTokenError"
+    /** When this session signed in (ms). Compared with the signed-out marker. */
+    loginAt?: number
   }
 }

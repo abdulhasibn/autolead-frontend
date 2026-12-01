@@ -59,6 +59,12 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
   const ready = useRef(false)
   /** Set by clear(): nothing more is saved until the form opens again. */
   const suppressed = useRef(false)
+  /**
+   * An edit came in before drafts could be saved: the key was still null (the
+   * session hadn't loaded yet, which takes a while on a slow network) or the
+   * stored draft was still loading. Saved once the engine is ready.
+   */
+  const missed = useRef(false)
   const latest = useRef({ key, read, apply, restart, step })
   useLayoutEffect(() => {
     latest.current = { key, read, apply, restart, step }
@@ -76,7 +82,11 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
 
   const schedule = useCallback(
     (values: T) => {
-      if (!ready.current || suppressed.current || !latest.current.key) return
+      if (suppressed.current) return
+      if (!ready.current || !latest.current.key) {
+        missed.current = true
+        return
+      }
       pending.current = { values, step: latest.current.step }
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS)
@@ -95,13 +105,22 @@ function useDraftEngine<T>({ key, open, read, apply, restart, step }: DraftEngin
       if (record) latest.current.apply(record.values, record.step)
       setRestoredAt(record ? record.updatedAt : null)
       ready.current = true
+      // A stored draft wins; otherwise keep what was typed while we waited.
+      const typedWhileLoading = missed.current && !record
+      missed.current = false
+      if (typedWhileLoading) schedule(latest.current.read())
     })
     return () => {
       cancelled = true
       void flush()
       ready.current = false
     }
-  }, [open, key, flush])
+  }, [open, key, flush, schedule])
+
+  // Edits from an earlier opening don't carry over.
+  useEffect(() => {
+    if (!open) missed.current = false
+  }, [open])
 
   // A step change alone is worth saving (user moved on to the next page).
   useEffect(() => {
