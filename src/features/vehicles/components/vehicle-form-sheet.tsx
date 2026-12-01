@@ -1,14 +1,19 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
+import { useSession } from "next-auth/react"
 import { Controller, useForm, useWatch, type Resolver } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Check, Loader2, Pencil, Plus, Search, Sparkles, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { DatePicker, expiryDateYears } from "@/components/ui/date-picker"
 import { Input } from "@/components/ui/input"
+import { NumericInput } from "@/components/ui/numeric-input"
+import { DraftBanner, DraftDot, SaveDraftButton } from "@/components/draft-banner"
+import { useDraftKey, useFormDraft, useHasDraft } from "@/hooks/use-form-draft"
 import {
   Sheet,
   SheetContent,
@@ -62,9 +67,14 @@ import {
 } from "../schemas"
 import type { VehicleDto } from "../types"
 import { formatPlate, formatVehicleTitle, variantLabel } from "../utils"
+import { AcquisitionTypeEditField } from "./acquisition-type-edit-field"
 import { AcquisitionMoneyFields, AcquisitionMoneyLocked } from "./acquisition-money-fields"
+import { OWNER_PHONE_TAKEN } from "@/features/owners/conflicts"
+import { PLATE_TAKEN, showPlateConflict } from "./plate-conflict"
+import { clearVariantAndDependents } from "./catalog-cascade"
 import { ColourPicker } from "./colour-picker"
 import { PhotoManager } from "./photo-manager"
+import { useSaveTransition } from "@/hooks/use-save-transition"
 
 type Props =
   | {
@@ -83,7 +93,7 @@ const STEPS = {
 
 const STEP_FIELDS: Array<Array<keyof VehicleFormInput>> = [
   ["makeId", "modelId", "variantId", "registrationNumber", "year", "fuelType", "transmission", "kmDriven", "numPreviousOwners", "colour"],
-  ["insuranceValidUntil", "rcStatus", "serviceHistory", "accidentHistory", "location", "description"],
+  ["insuranceValidUntil", "insuranceNil", "rcStatus", "serviceHistory", "accidentHistory", "location", "description"],
   ["ownerId", "acquisitionType"],
 ]
 
@@ -99,6 +109,7 @@ const EMPTY: VehicleFormInput = {
   numPreviousOwners: "1",
   colour: "",
   insuranceValidUntil: "",
+  insuranceNil: false,
   rcStatus: "",
   serviceHistory: "",
   accidentHistory: "no",
@@ -119,11 +130,13 @@ function fromVehicle(v: VehicleDto): VehicleFormInput {
     numPreviousOwners: String(v.numPreviousOwners),
     colour: v.colour,
     insuranceValidUntil: v.insuranceValidUntil ?? "",
+    insuranceNil: v.insuranceNil ?? false,
     rcStatus: v.rcStatus ?? "",
     serviceHistory: v.serviceHistory ?? "",
     accidentHistory: v.accidentHistory ? "yes" : "no",
     location: v.location ?? "",
     description: v.description ?? "",
+    acquisitionType: v.acquisitionType,
   }
 }
 
@@ -174,12 +187,14 @@ function labelled<T extends string>(values: readonly T[], labels: Record<T, stri
 export function VehicleFormSheet(props: Props) {
   const router = useRouter()
   const { handleError } = useApiError()
+  const { data: session } = useSession()
+  const isAdmin = session?.user?.roles?.includes("admin") ?? false
   const isCreate = props.mode === "create"
   const steps = STEPS[props.mode]
 
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState(0)
-  const [isPending, startTransition] = useTransition()
+  const { isPending, run: startTransition, refresh } = useSaveTransition()
   const [created, setCreated] = useState<VehicleDto | null>(null)
 
   const [models, setModels] = useState<ModelReadModel[]>([])
@@ -191,26 +206,67 @@ export function VehicleFormSheet(props: Props) {
   const [ownerQuery, setOwnerQuery] = useState("")
   const [newOwner, setNewOwner] = useState<{ fullName: string; phone: string; city: string } | null>(null)
   const [savingOwner, setSavingOwner] = useState(false)
-  const money = isCreate ? (props.money ?? "hidden") : "hidden"
+  // Unlocking from inside the form flips this without a reload, so nothing typed is lost.
+  const [unlockedHere, setUnlockedHere] = useState(false)
+  const passedMoney = isCreate ? (props.money ?? "hidden") : "hidden"
+  const money = passedMoney === "locked" && unlockedHere ? "unlocked" : passedMoney
   const [acquisition, setAcquisition] = useState<AcquisitionForm>(() => emptyAcquisitionForm(todayIST()))
   const [acquisitionErrors, setAcquisitionErrors] = useState<Partial<Record<keyof AcquisitionForm, string>>>({})
 
   const defaults = props.mode === "edit" ? fromVehicle(props.vehicle) : EMPTY
-  const {
-    register,
-    control,
-    handleSubmit,
-    trigger,
-    reset,
-    setValue,
-    formState: { errors },
-  } = useForm<VehicleFormInput, unknown, VehicleFormOutput>({
+  const form = useForm<VehicleFormInput, unknown, VehicleFormOutput>({
     resolver: zodResolver(
       isCreate ? createVehicleFormSchema : vehicleFormSchema
     ) as Resolver<VehicleFormInput, unknown, VehicleFormOutput>,
     defaultValues: defaults,
     mode: "onTouched",
   })
+  const {
+    register,
+    control,
+    handleSubmit,
+    trigger,
+    reset,
+    getValues,
+    setValue,
+    setError,
+    formState: { errors },
+  } = form
+
+  // Drafts: what's typed survives a phone call or a closed sheet. The photo
+  // step comes after the vehicle is saved, so it is never part of a draft.
+  // The deal amounts (finance vault) are deliberately left out: drafts are
+  // stored unencrypted on the device, outside the vault's lock.
+  const draftKey = useDraftKey(...(props.mode === "edit" ? ["vehicle:edit", props.vehicle.id] : ["vehicle:create"]))
+  const draft = useFormDraft(form, {
+    key: draftKey,
+    open: open && !created,
+    step,
+    setStep: (s) => setStep(Math.min(s, isCreate ? 2 : 1)),
+  })
+  const hasDraft = useHasDraft(draftKey)
+
+  // A restored create draft needs the model/variant lists for its make/model.
+  useEffect(() => {
+    if (!draft.restoredAt || !isCreate) return
+    const { makeId, modelId } = getValues()
+    let cancelled = false
+    void (async () => {
+      if (!makeId) return
+      setLoadingCatalog(true)
+      const [m, v] = await Promise.all([
+        getModelsAction(makeId),
+        modelId ? getVariantsAction(modelId) : Promise.resolve(null),
+      ])
+      if (cancelled) return
+      setLoadingCatalog(false)
+      if (m.ok) setModels(m.data)
+      if (v?.ok) setVariants(v.data)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [draft.restoredAt, isCreate, getValues])
 
   function resetAll() {
     reset(defaults)
@@ -234,7 +290,8 @@ export function VehicleFormSheet(props: Props) {
   async function chooseMake(makeId: string) {
     setValue("makeId", makeId, { shouldValidate: true })
     setValue("modelId", "")
-    setValue("variantId", "")
+    clearVariantAndDependents(setValue)
+    setPrefilled(false)
     setModels([])
     setVariants([])
     if (!makeId) return
@@ -247,7 +304,8 @@ export function VehicleFormSheet(props: Props) {
 
   async function chooseModel(modelId: string) {
     setValue("modelId", modelId, { shouldValidate: true })
-    setValue("variantId", "")
+    clearVariantAndDependents(setValue)
+    setPrefilled(false)
     setVariants([])
     if (!modelId) return
     setLoadingCatalog(true)
@@ -284,7 +342,8 @@ export function VehicleFormSheet(props: Props) {
     const result = await createOwnerQuickAction(newOwner)
     setSavingOwner(false)
     if (!result.ok) {
-      handleError(result.error, "Could not add the owner. Check the name and the 10-digit phone number.")
+      if (result.error.status === 409) toast.error(OWNER_PHONE_TAKEN)
+      else handleError(result.error, "Could not add the owner. Check the name and the 10-digit phone number.")
       return
     }
     setOwners((list) => [result.data, ...list])
@@ -304,13 +363,19 @@ export function VehicleFormSheet(props: Props) {
       if (props.mode === "edit") {
         const result = await updateVehicleAction(props.vehicle.id, details)
         if (!result.ok) {
-          handleError(result.error, "Could not save the changes.")
+          if (showPlateConflict(result.error, setError, () => setStep(0))) {
+            toast.error(PLATE_TAKEN)
+          } else {
+            handleError(result.error, "Could not save the changes.")
+          }
           return
         }
         toast.success("Vehicle updated.")
-        setOpen(false)
-        setStep(0)
-        router.refresh()
+        draft.clear()
+        refresh(() => {
+          setOpen(false)
+          setStep(0)
+        })
         return
       }
       const saleModel = values.acquisitionType === "consignment" ? "commission" : "purchase"
@@ -327,9 +392,8 @@ export function VehicleFormSheet(props: Props) {
         acquisitionType: values.acquisitionType,
       })
       if (!result.ok) {
-        if (result.error.status === 409) {
-          setStep(0)
-          toast.error("A vehicle with this registration number already exists.")
+        if (showPlateConflict(result.error, setError, () => setStep(0))) {
+          toast.error(PLATE_TAKEN)
         } else {
           handleError(result.error, "Could not add the vehicle.")
         }
@@ -345,6 +409,7 @@ export function VehicleFormSheet(props: Props) {
           toast.error("Vehicle added, but the deal wasn’t saved. Add it on the car’s Finance tab.")
         }
       }
+      draft.clear()
       toast.success("Vehicle added. Now add its photos.")
       setCreated(result.data)
       setStep(3)
@@ -353,6 +418,7 @@ export function VehicleFormSheet(props: Props) {
 
   const lastFormStep = isCreate ? 2 : 1
   const values = useWatch({ control })
+  const insuranceNil = values.insuranceNil === true
   const q = ownerQuery.trim().toLowerCase()
   const filteredOwners = owners
     .filter(
@@ -388,6 +454,7 @@ export function VehicleFormSheet(props: Props) {
       >
         {isCreate ? <Plus /> : <Pencil />}
         {isCreate ? "Add vehicle" : "Edit details"}
+        <DraftDot show={hasDraft} />
       </SheetTrigger>
 
       <SheetContent className="w-full gap-0 data-[side=right]:sm:max-w-xl">
@@ -437,6 +504,7 @@ export function VehicleFormSheet(props: Props) {
           }}
           className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-5"
         >
+          {step !== 3 && <DraftBanner draft={draft} />}
           {step === 0 && (
             <>
               {isCreate ? (
@@ -445,6 +513,7 @@ export function VehicleFormSheet(props: Props) {
                     <FormField id="makeId" label="Make *" error={errors.makeId?.message}>
                       <OptionSelect
                         id="makeId"
+                        title="Select make"
                         value={values.makeId ?? ""}
                         onValueChange={chooseMake}
                         options={props.makes.map((m) => ({ value: m.id, label: m.name }))}
@@ -455,6 +524,7 @@ export function VehicleFormSheet(props: Props) {
                     <FormField id="modelId" label="Model *" error={errors.modelId?.message}>
                       <OptionSelect
                         id="modelId"
+                        title="Select model"
                         value={values.modelId ?? ""}
                         onValueChange={chooseModel}
                         options={models.map((m) => ({ value: m.id, label: m.name }))}
@@ -466,6 +536,7 @@ export function VehicleFormSheet(props: Props) {
                     <FormField id="variantId" label="Variant *" error={errors.variantId?.message}>
                       <OptionSelect
                         id="variantId"
+                        title="Select variant"
                         value={values.variantId ?? ""}
                         onValueChange={(id) => chooseVariant(id)}
                         options={variants.map((v) => ({ value: v.id, label: v.name }))}
@@ -492,8 +563,15 @@ export function VehicleFormSheet(props: Props) {
                   {[props.vehicle.makeName, props.vehicle.modelName, variantLabel(props.vehicle.variantName)]
                     .filter(Boolean)
                     .join(" · ")}{" "}
-                  — the model, owner and acquisition type can&apos;t be changed after adding.
+                  — the model and owner can&apos;t be changed after adding.
                 </p>
+              )}
+
+              {!isCreate && props.vehicle.status !== "sold" && (
+                <Controller control={control} name="acquisitionType" render={({ field }) => (
+                  <AcquisitionTypeEditField value={field.value ?? ""} onValueChange={field.onChange}
+                    savedType={props.vehicle.acquisitionType} canChange={isAdmin} />
+                )} />
               )}
 
               <div className="grid gap-4 sm:grid-cols-2">
@@ -535,7 +613,7 @@ export function VehicleFormSheet(props: Props) {
                   />
                 </FormField>
                 <FormField id="kmDriven" label="Km driven *" error={errors.kmDriven?.message}>
-                  <Input id="kmDriven" inputMode="numeric" enterKeyHint="next" placeholder="42,150" className="font-mono-data" aria-invalid={!!errors.kmDriven} {...register("kmDriven")} />
+                  <NumericInput id="kmDriven" enterKeyHint="next" placeholder="42,150" aria-invalid={!!errors.kmDriven} {...register("kmDriven")} />
                 </FormField>
                 <FormField id="numPreviousOwners" label="Previous owners *" error={errors.numPreviousOwners?.message}>
                   <Input id="numPreviousOwners" inputMode="numeric" enterKeyHint="next" className="font-mono-data" aria-invalid={!!errors.numPreviousOwners} {...register("numPreviousOwners")} />
@@ -553,16 +631,33 @@ export function VehicleFormSheet(props: Props) {
             <>
               <p className="text-xs text-muted-foreground">All optional. Fill in what you know now.</p>
               <FormField id="insuranceValidUntil" label="Insurance valid until" error={errors.insuranceValidUntil?.message}>
-                <Controller control={control} name="insuranceValidUntil" render={({ field }) => (
-                  <DatePicker
-                    id="insuranceValidUntil"
-                    value={field.value}
-                    {...expiryDateYears()}
-                    onChange={field.onChange}
-                    invalid={!!errors.insuranceValidUntil}
-                    className="sm:w-56"
-                  />
-                )} />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <Controller control={control} name="insuranceValidUntil" render={({ field }) => (
+                    <DatePicker
+                      id="insuranceValidUntil"
+                      value={insuranceNil ? "" : field.value}
+                      {...expiryDateYears()}
+                      onChange={field.onChange}
+                      disabled={insuranceNil}
+                      invalid={!!errors.insuranceValidUntil}
+                      className="sm:w-56"
+                    />
+                  )} />
+                  <Controller control={control} name="insuranceNil" render={({ field }) => (
+                    <label htmlFor="insuranceNil" className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                      <Checkbox
+                        id="insuranceNil"
+                        checked={field.value ?? false}
+                        onCheckedChange={(checked) => {
+                          const nil = checked === true
+                          field.onChange(nil)
+                          if (nil) setValue("insuranceValidUntil", "", { shouldDirty: true })
+                        }}
+                      />
+                      Nil (no insurance)
+                    </label>
+                  )} />
+                </div>
               </FormField>
               <FormField id="rcStatus" label="RC status">
                 <Controller control={control} name="rcStatus" render={({ field }) => (
@@ -692,7 +787,7 @@ export function VehicleFormSheet(props: Props) {
                   onChange={setAcquisition}
                 />
               )}
-              {values.acquisitionType && money === "locked" && <AcquisitionMoneyLocked />}
+              {values.acquisitionType && money === "locked" && <AcquisitionMoneyLocked onUnlocked={() => setUnlockedHere(true)} />}
             </>
           )}
 
@@ -719,6 +814,15 @@ export function VehicleFormSheet(props: Props) {
               >
                 {step === 0 ? "Cancel" : "Back"}
               </Button>
+              <SaveDraftButton
+                draft={draft}
+                onSaved={() => {
+                  setOpen(false)
+                  resetAll()
+                }}
+                disabled={isPending}
+                className="mr-auto"
+              />
               <Button type="submit" form="vehicle-form" disabled={isPending}>
                 {isPending && <Loader2 className="animate-spin" />}
                 {step < lastFormStep

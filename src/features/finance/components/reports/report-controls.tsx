@@ -1,9 +1,10 @@
 "use client"
 
-import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
+import { PendingLink } from "@/components/pending-link"
+import { Loader2 } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { OptionSelect } from "@/components/option-select"
+import { useParamHref } from "@/hooks/use-param-href"
 import { SegmentedChoice } from "@/features/leads/components/segmented-choice"
 import type { ReportFilters, ReportTab } from "../../search-params"
 import { REPORT_TABS } from "../../search-params"
@@ -27,15 +28,8 @@ const PERIOD_OPTIONS: Array<{ value: ReportPeriod; label: string }> = [
 ]
 
 export function ReportControls({ filters, showrooms }: { filters: ReportFilters; showrooms: ShowroomOption[] }) {
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-  const { update } = useQueryState()
-
-  function tabHref(tab: ReportTab) {
-    const params = new URLSearchParams(searchParams.toString())
-    params.set("tab", tab)
-    return `${pathname}?${params.toString()}`
-  }
+  const tabHref = useParamHref("tab")
+  const { update, isPending } = useQueryState()
 
   const ranged = filters.tab === "pnl" || filters.tab === "cash-flow" || filters.tab === "vehicle-profit"
   const bucketed = filters.tab === "pnl" || filters.tab === "cash-flow"
@@ -50,7 +44,7 @@ export function ReportControls({ filters, showrooms }: { filters: ReportFilters;
                 key={tab}
                 value={tab}
                 nativeButton={false}
-                render={<Link href={tabHref(tab)} scroll={false} />}
+                render={<PendingLink href={tabHref(tab)} spinner={false} scroll={false} />}
                 className="px-3 whitespace-nowrap pointer-coarse:min-h-9"
               >
                 {REPORT_TAB_LABELS[tab]}
@@ -86,6 +80,7 @@ export function ReportControls({ filters, showrooms }: { filters: ReportFilters;
             options={[{ value: "", label: "All showrooms" }, ...showrooms.map((s) => ({ value: s.id, label: s.name }))]}
           />
         )}
+        {isPending && <Loader2 className="size-4 self-center animate-spin text-primary" aria-label="Loading" />}
       </div>
     </div>
   )

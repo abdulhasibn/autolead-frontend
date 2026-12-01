@@ -1,8 +1,8 @@
 "use client"
 
-import { useEffect, useState, useTransition } from "react"
-import { useRouter } from "next/navigation"
-import { Search } from "lucide-react"
+import { useEffect, useState } from "react"
+import { useRouteNavigate } from "@/components/route-pending"
+import { Loader2, Search } from "lucide-react"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { buildOwnersHref, type OwnersSearchParams } from "../search-params"
 
@@ -11,14 +11,11 @@ interface OwnersToolbarProps {
 }
 
 export function OwnersToolbar({ params }: OwnersToolbarProps) {
-  const router = useRouter()
-  const [, startTransition] = useTransition()
+  const { isPending, navigate: go } = useRouteNavigate()
   const [search, setSearch] = useState(params.q ?? "")
 
   function navigate(next: Partial<OwnersSearchParams>) {
-    startTransition(() => {
-      router.push(buildOwnersHref({ ...params, ...next, page: 1 }))
-    })
+    go(buildOwnersHref({ ...params, ...next, page: 1 }), { scroll: true })
   }
 
   useEffect(() => {
@@ -44,6 +41,7 @@ export function OwnersToolbar({ params }: OwnersToolbarProps) {
           onChange={(e) => setSearch(e.target.value)}
         />
       </InputGroup>
+      {isPending && <Loader2 className="size-4 animate-spin text-primary" aria-label="Loading" />}
     </div>
   )
 }

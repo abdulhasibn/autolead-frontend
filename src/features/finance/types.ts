@@ -14,7 +14,7 @@ export interface VaultKeys {
 }
 
 export type EntryKind = "income" | "expense"
-export type EntryPurpose = "purchase" | "cost" | "sale" | "other" | "general"
+export type EntryPurpose = "purchase" | "cost" | "refund" | "sale" | "other" | "general"
 
 export interface FinanceTag {
   id: string
@@ -30,6 +30,12 @@ export interface FinanceVehicleRef {
   label: string
 }
 
+/** `name` is "Deleted lead" for a nameless deleted lead. */
+export interface EntryLead {
+  id: string
+  name: string
+}
+
 export interface FinanceEntry {
   id: string
   kind: EntryKind
@@ -38,6 +44,8 @@ export interface FinanceEntry {
   purpose: EntryPurpose
   tags: FinanceTag[]
   vehicle: FinanceVehicleRef | null
+  /** The buyer a `sale` payment came from or a `refund` went to; null = unassigned or not a buyer entry. */
+  lead: EntryLead | null
   party: string | null
   note: string | null
   showroomId: string
@@ -74,6 +82,8 @@ export interface EntryListParams {
   tagId?: string
   /** Comma-separated. */
   purpose?: string
+  /** Only together with `vehicleId`. */
+  leadId?: string
   minAmount?: number
   maxAmount?: number
   search?: string
@@ -92,6 +102,24 @@ export interface EntryBody {
   party: string | null
   note: string | null
   showroomId: string | null
+  /**
+   * Deal terms for a car with no deal yet, saved with a payment to the seller
+   * (else `422 DEAL_TERMS_REQUIRED`). Ignored when the car already has terms.
+   */
+  deal?: EntryDealTerms | null
+  /** Save even if the seller ends up paid above what they're owed. */
+  keepOverpayment?: boolean
+  /** The buyer: required with several current buyers (`sale`), the lead being paid back (`refund`). */
+  leadId?: string | null
+  /** Moving a `sale`/`refund` entry to another car: keep its lead. */
+  keepLead?: boolean
+}
+
+/** The minimum deal sent with a payment to the seller: the field matching the car's sale model. */
+export interface EntryDealTerms {
+  purchaseRate: number | null
+  commissionPercent: number | null
+  purchasedOn: string | null
 }
 
 export type EntryPatch = Partial<Omit<EntryBody, "kind">>
@@ -109,6 +137,16 @@ export interface DealTerms {
   minimumSellingPrice: number | null
   note: string | null
 }
+
+/** `PUT` body: the terms plus a payment made with them (saved as a `purchase` entry). */
+export interface SetDealBody extends DealTerms {
+  sellerPayment?: { amount: number; paidOn: string } | null
+  /** Save even if the seller ends up paid above the rate. */
+  keepOverpayment?: boolean
+}
+
+/** How far payments to the seller have got; `no_terms` while "owed to seller" is unknown. */
+export type SellerPaymentStatus = "no_terms" | "none" | "part" | "full" | "overpaid"
 
 export interface VehicleSale {
   finalisedPrice: number
@@ -141,8 +179,45 @@ export interface CostGroup {
   count: number
 }
 
+/** A lead on a car's money rows. */
+export interface MoneyLead {
+  id: string
+  name: string | null
+  phone: string | null
+}
+
+/** One current buyer (booked lead before the sale, the sold lead after). */
+export interface BuyerRow {
+  lead: MoneyLead
+  paid: number
+  refunded: number
+  net: number
+}
+
+/** A former buyer owed money back; `lead: null` is unassigned buyer money. `owed` may be negative. */
+export interface RefundOwedRow {
+  lead: MoneyLead | null
+  paid: number
+  refunded: number
+  owed: number
+}
+
+/** A booking-confirmed lead a sale can be recorded against. */
+export interface BookedLead {
+  id: string
+  name: string | null
+  phone: string | null
+}
+
 export interface CarMoney extends VehicleDealState {
-  vehicle: FinanceVehicleRef & { saleModel: SaleModel }
+  /** `status`: the car's CRM status (`open`, `linked`, `dropped`, `sold`). */
+  vehicle: FinanceVehicleRef & { saleModel: SaleModel; status: string }
+  /** Booking-confirmed leads while the car isn't sold; recording the sale converts one. */
+  bookedLeads: BookedLead[]
+  /** Current buyers with what each paid and got back. */
+  buyers: BuyerRow[]
+  /** Former buyers owed money back, plus one `lead: null` row for unassigned money. */
+  refundsOwed: RefundOwedRow[]
   quotes: VehicleQuote[]
   currentQuote: VehicleQuote | null
   landingCost: number
@@ -155,8 +230,12 @@ export interface CarMoney extends VehicleDealState {
   profit: number | null
   owedToSeller: number | null
   owedByBuyer: number | null
-  /** `purchaseRateMissing`: the purchase rate or commission % isn't entered. */
-  flags: { purchaseRateMissing: boolean; saleRecorded: boolean }
+  sellerPaymentStatus: SellerPaymentStatus
+  /**
+   * `purchaseRateMissing`: the purchase rate or commission % isn't entered.
+   * `paidWithoutTerms`: money went to the seller but those terms are missing.
+   */
+  flags: { purchaseRateMissing: boolean; saleRecorded: boolean; paidWithoutTerms: boolean }
 }
 
 export interface VehicleMoneySummary {
@@ -191,6 +270,8 @@ export interface PnlLine {
   costOfSales: number
   /** Commission earned on commission cars sold. */
   commissions: number
+  /** Sale value of commission cars (owners' cars). Information only: not in sales or profit. */
+  commissionSalesValue: number
   grossProfit: number
   laterCarCosts: number
   otherIncome: number
@@ -219,6 +300,7 @@ export interface CashFlowLine {
   outToSellers: number
   outCarCosts: number
   outBusiness: number
+  outRefundsToBuyers: number
 }
 
 export interface CashFlowReport {
@@ -251,7 +333,10 @@ export interface VehicleProfitReport {
   items: VehicleProfitRow[]
   totals: {
     cars: number
+    /** Purchased cars only. */
     sales: number
+    /** Commission cars' sale value, shown apart. */
+    commissionSalesValue: number
     landingCost: number
     commissions: number
     profit: number
@@ -275,9 +360,19 @@ export interface DuesRow {
   owedByBuyer: number | null
 }
 
+export interface DuesRefundRow {
+  vehicle: FinanceVehicleRef
+  lead: MoneyLead | null
+  paid: number
+  refunded: number
+  owed: number
+}
+
 export interface DuesReport {
   items: DuesRow[]
-  totals: { owedToSellers: number; owedByBuyers: number }
+  /** Money owed back to buyers who left, largest first. */
+  refundsOwed: DuesRefundRow[]
+  totals: { owedToSellers: number; owedByBuyers: number; owedBackToBuyers: number }
   truncated: boolean
 }
 
@@ -289,6 +384,10 @@ export interface StockRow {
   commissionPercent: number | null
   costs: number
   landingCost: number
+  /** Cash paid to the seller/owner so far. */
+  paidToSeller: number
+  /** Cash actually paid out on the car: paidToSeller + costs (not the agreed rate). */
+  moneyInStock: number
   currentQuote: number | null
   listedPrice: number | null
 }
@@ -302,7 +401,11 @@ export interface StockReport {
 export interface SummaryWindow {
   from: string
   to: string
+  /** Purchased cars only. */
   sales: number
+  /** Earned on commission cars sold in the window. */
+  commissions: number
+  commissionSalesValue: number
   netProfit: number
   businessExpenses: number
   cashIn: number
@@ -317,6 +420,7 @@ export interface FinanceSummary {
   moneyInStock: number
   owedToSellers: number
   owedByBuyers: number
+  owedBackToBuyers: number
   awaitingSalePrice: number
   truncated: boolean
 }

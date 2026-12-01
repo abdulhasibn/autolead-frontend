@@ -23,16 +23,41 @@ export async function DashboardMoneyRow() {
   }
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-      <Tile label="Sales this month" href="/finance" footer={<>Last month <Money value={summary.lastMonth.sales} /></>}>
+      <Tile
+        label="Sales (purchased cars) this month"
+        href="/finance"
+        footer={
+          <>
+            Last month <Money value={summary.lastMonth.sales} />
+            {summary.thisMonth.commissions > 0 && (
+              <>
+                {" "}
+                · plus <Money value={summary.thisMonth.commissions} /> commission earned
+              </>
+            )}
+          </>
+        }
+      >
         <Money value={summary.thisMonth.sales} />
       </Tile>
       <Tile label="Net profit this month" href="/finance" footer={<>Last month <Money value={summary.lastMonth.netProfit} /></>}>
         <Money value={summary.thisMonth.netProfit} tone />
       </Tile>
-      <Tile label="Money in stock" href="/finance/reports?tab=stock">
+      <Tile label="Paid out on unsold cars" href="/finance/reports?tab=stock" footer="Cash paid out on unsold cars">
         <Money value={summary.moneyInStock} />
       </Tile>
-      <Tile label="Owed to sellers" href="/finance/reports?tab=dues" footer={<>Owed by buyers <Money value={summary.owedByBuyers} /></>}>
+      <Tile label="Owed to sellers" href="/finance/reports?tab=dues" footer={
+          <>
+            Owed by buyers <Money value={summary.owedByBuyers} />
+            {summary.owedBackToBuyers > 0 && (
+              <>
+                {" "}
+                · owed back to buyers <Money value={summary.owedBackToBuyers} />
+              </>
+            )}
+          </>
+        }
+      >
         <Money value={summary.owedToSellers} />
       </Tile>
     </div>

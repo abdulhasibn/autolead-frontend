@@ -19,6 +19,7 @@ import type {
   LeadPreferenceInput,
   ScheduleFollowUpInput,
   SuggestVehiclesInput,
+  UpdateLeadInput,
 } from "./schemas"
 
 export interface LeadsListParams extends PaginationParams {
@@ -26,6 +27,8 @@ export interface LeadsListParams extends PaginationParams {
   vehicleId?: string
   /** Admin-only; salespeople always get their own leads. */
   assignedTo?: string
+  source?: string
+  sort?: string
 }
 
 export async function getLeads(
@@ -37,7 +40,19 @@ export async function getLeads(
   if (params.status) query.set("status", params.status)
   if (params.vehicleId) query.set("vehicleId", params.vehicleId)
   if (params.assignedTo) query.set("assignedTo", params.assignedTo)
+  if (params.source) query.set("source", params.source)
+  if (params.sort) query.set("sort", params.sort)
   return serverApiClient.get<Page<LeadReadModel>>(`/leads?${query}`)
+}
+
+/** Who already owns a phone. `contact` is named for admins only (see GET /leads/contact-lookup). */
+export interface ContactLookup {
+  exists: boolean
+  contact: { id: string; fullName: string } | null
+}
+
+export async function lookupContactByPhone(phone: string): Promise<ContactLookup> {
+  return serverApiClient.get<ContactLookup>(`/leads/contact-lookup?${new URLSearchParams({ phone })}`)
 }
 
 export async function getLead(id: string): Promise<LeadReadModel> {
@@ -102,6 +117,38 @@ export async function cancelFollowUp(
     `/leads/${leadId}/follow-ups/${followUpId}/cancel`,
     {}
   )
+}
+
+/** Admin undo of a mistaken conversion: back to booking confirmed, the car back to linked. */
+/** Full replace of the CRM fields (see `updateLeadSchema`). The response's names are stale; GET again. */
+export async function updateLead(id: string, body: UpdateLeadInput): Promise<LeadReadModel> {
+  return serverApiClient.patch<LeadReadModel>(`/leads/${id}`, body)
+}
+
+/** Admin only. `assignedTo: null` unassigns. The new assignee is notified. */
+export async function assignLead(
+  id: string,
+  assignedTo: string | null
+): Promise<{ id: string; assignedTo: string | null }> {
+  return serverApiClient.put<{ id: string; assignedTo: string | null }>(`/leads/${id}/assignment`, {
+    assignedTo,
+  })
+}
+
+export async function reopenLead(id: string): Promise<{ status: string }> {
+  return serverApiClient.post<{ status: string }>(`/leads/${id}/reopen`, {})
+}
+
+/**
+ * "Mark as sold" in one request: links the car, confirms the booking and
+ * converts the lead. The API checks everything first and puts the lead back if
+ * a later step fails, so a sale never lands half-done.
+ */
+export async function sellVehicleToLead(
+  id: string,
+  body: { vehicleId: string; notes: string | null }
+): Promise<{ status: string; vehicleSold: boolean }> {
+  return serverApiClient.post<{ status: string; vehicleSold: boolean }>(`/leads/${id}/sell`, body)
 }
 
 export async function associateVehicle(

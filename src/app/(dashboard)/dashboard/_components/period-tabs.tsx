@@ -1,22 +1,15 @@
 "use client"
 
-import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
+import { PendingLink } from "@/components/pending-link"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { DashboardPeriodKey } from "@/features/dashboard/types"
 import { PERIOD_LABELS } from "@/features/dashboard/format"
+import { useParamHref } from "@/hooks/use-param-href"
 
 const PERIODS: DashboardPeriodKey[] = ["today", "week", "month", "quarter"]
 
 export function PeriodTabs({ activePeriod }: { activePeriod: DashboardPeriodKey }) {
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-
-  function buildHref(period: DashboardPeriodKey) {
-    const params = new URLSearchParams(searchParams.toString())
-    params.set("period", period)
-    return `${pathname}?${params.toString()}`
-  }
+  const buildHref = useParamHref("period")
 
   return (
     <Tabs value={activePeriod} className="max-sm:w-full">
@@ -26,7 +19,7 @@ export function PeriodTabs({ activePeriod }: { activePeriod: DashboardPeriodKey 
             key={period}
             value={period}
             nativeButton={false}
-            render={<Link href={buildHref(period)} />}
+            render={<PendingLink href={buildHref(period)} spinner={false} scroll={false} />}
             className="max-sm:flex-1 pointer-coarse:min-h-9"
           >
             {PERIOD_LABELS[period]}

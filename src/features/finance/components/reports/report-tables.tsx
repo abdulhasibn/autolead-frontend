@@ -2,6 +2,7 @@ import Link from "next/link"
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
 import { formatBucketLabel, formatYmd } from "../../logic/dates"
+import { leadName } from "../../logic/buyers"
 import type { CashFlowReport, DuesReport, PnlLine, PnlReport, SaleModel, StockReport, VehicleProfitReport } from "../../types"
 import { Money } from "../money"
 
@@ -31,10 +32,12 @@ function Scroll({ children }: { children: React.ReactNode }) {
   return <div className="overflow-x-auto">{children}</div>
 }
 
-const PNL_ROWS: Array<{ key: keyof PnlLine; label: string; tone?: boolean; strong?: boolean; count?: boolean; negate?: boolean }> = [
-  { key: "sales", label: "Sales" },
+const PNL_ROWS: Array<{ key: keyof PnlLine; label: string; tone?: boolean; strong?: boolean; count?: boolean; negate?: boolean; info?: boolean }> = [
+  { key: "sales", label: "Sales (purchased cars)" },
   { key: "costOfSales", label: "Cost of sales", negate: true },
   { key: "commissions", label: "Commissions" },
+  // The owners' cars' price: for reference, not part of sales, cost of sales or profit.
+  { key: "commissionSalesValue", label: "Commission-car sales value (owners' cars)", info: true },
   { key: "grossProfit", label: "Gross profit", tone: true, strong: true },
   { key: "laterCarCosts", label: "Later car costs", negate: true },
   { key: "otherIncome", label: "Other income" },
@@ -61,8 +64,13 @@ export function PnlTable({ report }: { report: PnlReport }) {
         </TableHeader>
         <TableBody>
           {PNL_ROWS.map((row) => (
-            <TableRow key={row.key} className={cn(row.strong && "bg-muted/40 font-semibold")}>
-              <TableCell className="sticky left-0 bg-card whitespace-nowrap">{row.label}</TableCell>
+            <TableRow key={row.key} className={cn(row.strong && "bg-muted/40 font-semibold", row.info && "text-xs text-muted-foreground italic")}>
+              <TableCell
+                className="sticky left-0 bg-card whitespace-nowrap"
+                title={row.info ? "Not included in sales or profit. We earn the commission on these cars." : undefined}
+              >
+                {row.label}
+              </TableCell>
               {[...report.buckets, report.totals].map((b, i) => (
                 <TableCell key={i} className={cn(NUM, i === report.buckets.length && "font-semibold")}>
                   {row.count ? (
@@ -99,6 +107,7 @@ export function CashFlowTable({ report }: { report: CashFlowReport }) {
             <TableHead className="text-right">Other in</TableHead>
             <TableHead className="text-right">To sellers</TableHead>
             <TableHead className="text-right">Car costs</TableHead>
+            <TableHead className="text-right">Refunds to buyers</TableHead>
             <TableHead className="text-right">Business</TableHead>
             <TableHead className="text-right">Net</TableHead>
             <TableHead className="text-right">Running net</TableHead>
@@ -112,6 +121,7 @@ export function CashFlowTable({ report }: { report: CashFlowReport }) {
               <TableCell className={NUM}><Money value={b.inOther} /></TableCell>
               <TableCell className={NUM}><Money value={b.outToSellers} /></TableCell>
               <TableCell className={NUM}><Money value={b.outCarCosts} /></TableCell>
+              <TableCell className={NUM}><Money value={b.outRefundsToBuyers} /></TableCell>
               <TableCell className={NUM}><Money value={b.outBusiness} /></TableCell>
               <TableCell className={NUM}><Money value={b.net} tone signed /></TableCell>
               <TableCell className={NUM}><Money value={b.cumulative} tone /></TableCell>
@@ -125,6 +135,7 @@ export function CashFlowTable({ report }: { report: CashFlowReport }) {
             <TableCell className={NUM}><Money value={report.totals.inOther} /></TableCell>
             <TableCell className={NUM}><Money value={report.totals.outToSellers} /></TableCell>
             <TableCell className={NUM}><Money value={report.totals.outCarCosts} /></TableCell>
+            <TableCell className={NUM}><Money value={report.totals.outRefundsToBuyers} /></TableCell>
             <TableCell className={NUM}><Money value={report.totals.outBusiness} /></TableCell>
             <TableCell className={NUM}><Money value={report.totals.net} tone signed /></TableCell>
             <TableCell />
@@ -190,6 +201,15 @@ export function VehicleProfitTable({ report }: { report: VehicleProfitReport }) 
             <TableCell className={NUM}><Money value={report.totals.sales} /></TableCell>
             <TableCell className={NUM}><Money value={report.totals.profit} tone signed /></TableCell>
           </TableRow>
+          {report.totals.commissionSalesValue > 0 && (
+            <TableRow>
+              <TableCell colSpan={8} className="text-xs font-normal text-muted-foreground">
+                The sale price total counts purchased cars only. Commission cars sold for{" "}
+                <Money value={report.totals.commissionSalesValue} /> (owners&rsquo; cars) are not in it; we earned{" "}
+                <Money value={report.totals.commissions} /> commission on them.
+              </TableCell>
+            </TableRow>
+          )}
         </TableFooter>
       </Table>
     </Scroll>
@@ -241,10 +261,51 @@ export function DuesTable({ report }: { report: DuesReport }) {
   )
 }
 
+/** Buyers who left and are owed money back, largest first. */
+export function RefundsOwedTable({ report }: { report: DuesReport }) {
+  if (report.refundsOwed.length === 0) {
+    return <p className="px-4 py-8 text-center text-xs text-subtle-foreground">No buyer is owed money back.</p>
+  }
+  return (
+    <Scroll>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Car</TableHead>
+            <TableHead>Buyer</TableHead>
+            <TableHead className="text-right">Paid</TableHead>
+            <TableHead className="text-right">Refunded</TableHead>
+            <TableHead className="text-right">Owed back</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {report.refundsOwed.map((r) => (
+            <TableRow key={`${r.vehicle.id}:${r.lead?.id ?? "unassigned"}`}>
+              <TableCell className="max-w-56 truncate"><CarLink id={r.vehicle.id} label={r.vehicle.label} /></TableCell>
+              <TableCell className="max-w-48 truncate">
+                {r.lead ? leadName(r.lead) : <span className="text-warning">Unassigned (assign on the car’s Money tab)</span>}
+              </TableCell>
+              <TableCell className={NUM}><Money value={r.paid} /></TableCell>
+              <TableCell className={NUM}><Money value={r.refunded} /></TableCell>
+              <TableCell className={NUM}><Money value={r.owed} tone signed className="font-semibold" /></TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+        <TableFooter>
+          <TableRow>
+            <TableCell colSpan={4}>Owed back to buyers</TableCell>
+            <TableCell className={NUM}><Money value={report.totals.owedBackToBuyers} /></TableCell>
+          </TableRow>
+        </TableFooter>
+      </Table>
+    </Scroll>
+  )
+}
+
 const STATUS_LABEL: Record<string, string> = { open: "Open", linked: "Linked", dropped: "Dropped", sold: "Sold" }
 
 export function StockTable({ report }: { report: StockReport }) {
-  if (report.items.length === 0) return <p className="px-4 py-8 text-center text-xs text-subtle-foreground">No money tied up in unsold cars.</p>
+  if (report.items.length === 0) return <p className="px-4 py-8 text-center text-xs text-subtle-foreground">No cash paid out on unsold cars.</p>
   return (
     <Scroll>
       <Table>
@@ -252,9 +313,10 @@ export function StockTable({ report }: { report: StockReport }) {
           <TableRow>
             <TableHead>Car</TableHead>
             <TableHead>Status</TableHead>
+            <TableHead className="text-right">Paid out</TableHead>
             <TableHead className="text-right">Terms</TableHead>
+            <TableHead className="text-right">Paid to seller</TableHead>
             <TableHead className="text-right">Costs</TableHead>
-            <TableHead className="text-right">Landing cost</TableHead>
             <TableHead className="text-right">Current quote</TableHead>
             <TableHead className="text-right">Listed price</TableHead>
           </TableRow>
@@ -266,9 +328,10 @@ export function StockTable({ report }: { report: StockReport }) {
               <TableCell className={cn("text-xs", r.status === "dropped" ? "text-warning" : "text-muted-foreground")}>
                 {STATUS_LABEL[r.status] ?? r.status}
               </TableCell>
+              <TableCell className={NUM}><Money value={r.moneyInStock} className="font-semibold" /></TableCell>
               <TableCell className={NUM}><TermsCell row={r} /></TableCell>
+              <TableCell className={NUM}><Money value={r.paidToSeller} /></TableCell>
               <TableCell className={NUM}><Money value={r.costs} /></TableCell>
-              <TableCell className={NUM}><Money value={r.landingCost} className="font-semibold" /></TableCell>
               <TableCell className={NUM}><Money value={r.currentQuote} /></TableCell>
               <TableCell className={NUM}><Money value={r.listedPrice} /></TableCell>
             </TableRow>
@@ -276,11 +339,11 @@ export function StockTable({ report }: { report: StockReport }) {
         </TableBody>
         <TableFooter>
           <TableRow>
-            <TableCell colSpan={4}>
-              Money in stock · {report.totals.cars} {report.totals.cars === 1 ? "car" : "cars"}
+            <TableCell colSpan={2}>
+              Paid out on unsold cars · {report.totals.cars} {report.totals.cars === 1 ? "car" : "cars"}
             </TableCell>
             <TableCell className={NUM}><Money value={report.totals.moneyInStock} /></TableCell>
-            <TableCell colSpan={2} />
+            <TableCell colSpan={5} />
           </TableRow>
         </TableFooter>
       </Table>

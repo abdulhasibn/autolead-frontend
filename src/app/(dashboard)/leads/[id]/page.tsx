@@ -25,7 +25,9 @@ import {
 } from "@/features/leads/api"
 import { isLeadClosed, LEAD_SOURCE_LABELS } from "@/features/leads/constants"
 import { getVehicleOptions } from "@/features/leads/vehicle-options"
+import { AssignLeadDialog } from "@/features/leads/components/assign-lead-dialog"
 import { ChangeStatusDialog } from "@/features/leads/components/change-status-dialog"
+import { EditLeadSheet } from "@/features/leads/components/edit-lead-sheet"
 import { FollowUpActionItems } from "@/features/leads/components/follow-up-action-items"
 import { LeadHistoryTimeline } from "@/features/leads/components/lead-history-timeline"
 import { LeadMatchesPanel } from "@/features/leads/components/lead-matches-panel"
@@ -34,6 +36,8 @@ import { LeadStatusBadge } from "@/features/leads/components/lead-status-badge"
 import { LinkVehicleDialog } from "@/features/leads/components/link-vehicle-dialog"
 import { MatchScorePill } from "@/features/leads/components/match-score-pill"
 import { ScheduleFollowUpDialog } from "@/features/leads/components/schedule-follow-up-dialog"
+import { UndoSaleDialog } from "@/features/leads/components/undo-sale-dialog"
+import { auth } from "@/lib/auth"
 import type { LeadReadModel } from "@/features/leads/types"
 import { ApiError } from "@/lib/api-error"
 import {
@@ -64,9 +68,11 @@ export default async function LeadDetailPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const [lead, vehicles, makes, openFollowUps, closedFollowUps, statusHistory, vehicleMatches, journey] =
+  // Resolve the lead alone first: for an unknown id every sibling call also
+  // answers 404, and whichever rejected first would win the race and skip notFound().
+  const lead = await loadLead(id)
+  const [vehicles, makes, openFollowUps, closedFollowUps, statusHistory, vehicleMatches, journey, session] =
     await Promise.all([
-      loadLead(id),
       getVehicleOptions(),
       // The preference make picker degrades to "any" if the catalog is down.
       getMakes().then((page) => page.items).catch(() => []),
@@ -78,9 +84,11 @@ export default async function LeadDetailPage({
       getLeadVehicleMatches(id).catch(() => null),
       // Website journey is secondary, and absent for leads the website never saw.
       getLeadJourney(id).catch(() => null),
+      auth(),
     ])
 
   const closed = isLeadClosed(lead.status)
+  const isAdmin = session?.user.roles?.includes("admin") ?? false
   const canLink = !closed && !lead.vehicleId
   const vehicleLabel = lead.vehicleId
     ? (vehicles.find((v) => v.id === lead.vehicleId)?.label ?? "Linked vehicle")
@@ -114,7 +122,8 @@ export default async function LeadDetailPage({
             </div>
             <p className="text-sm text-muted-foreground">
               {LEAD_SOURCE_LABELS[lead.source] ?? lead.source} lead · created{" "}
-              {formatDate(lead.createdAt)}
+              {formatDate(lead.createdAt)} ·{" "}
+              {lead.assignedToName ? `assigned to ${lead.assignedToName}` : "unassigned"}
             </p>
           </div>
         </div>
@@ -125,13 +134,24 @@ export default async function LeadDetailPage({
           className="w-full md:hidden"
         />
         <MobileActionBar>
+          <EditLeadSheet lead={lead} disabled={closed} />
+          {isAdmin && (
+            <AssignLeadDialog
+              leadId={lead.id}
+              assignedTo={lead.assignedTo}
+              assignedToName={lead.assignedToName}
+              disabled={closed}
+            />
+          )}
           <ScheduleFollowUpDialog leadId={lead.id} disabled={closed} />
           <LinkVehicleDialog
             leadId={lead.id}
             currentVehicleId={lead.vehicleId}
             vehicles={vehicles}
             disabled={closed}
+            booked={lead.status === "booking_confirmed"}
           />
+          {isAdmin && lead.status === "converted" && lead.vehicleId && <UndoSaleDialog leadId={lead.id} />}
           <ChangeStatusDialog
             lead={{ id: lead.id, status: lead.status, vehicleId: lead.vehicleId }}
           />

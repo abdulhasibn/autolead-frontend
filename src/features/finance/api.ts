@@ -8,7 +8,7 @@ import type {
   AwaitingSalePrice,
   CarMoney,
   CashFlowReport,
-  DealTerms,
+  SetDealBody,
   DuesReport,
   EntryBody,
   EntryListParams,
@@ -240,19 +240,35 @@ export async function getCarMoneySoft(vehicleId: string): Promise<CarMoney | nul
 }
 
 /** PUT replaces the deal fields. `listedPrice` is never sent, so the listed-price panel stays its only editor. */
-export async function setDeal(vehicleId: string, body: DealTerms): Promise<VehicleDealState> {
+export async function setDeal(vehicleId: string, body: SetDealBody): Promise<VehicleDealState> {
   return financeRequest("PUT", `/finance/vehicles/${vehicleId}`, { body })
 }
 
 export async function recordSale(
   vehicleId: string,
-  body: { finalisedPrice: number; soldOn: string }
+  /**
+   * `leadId`: the buyer's booked lead, converted by the sale; null once the car is sold.
+   * `keepOverpayment`: save a price below what the buyer has paid (else `422 SALE_PRICE_BELOW_RECEIVED`).
+   * `buyerPayment`: money the buyer paid at the sale, saved with it as a `sale` entry in the same
+   * request (removed again if the sale fails).
+   */
+  body: {
+    finalisedPrice: number
+    soldOn: string
+    leadId: string | null
+    keepOverpayment?: boolean
+    /** "adjust": the server cuts the sale lead's payments down to the price (they were entered wrong). */
+    buyerPayments?: "adjust"
+    buyerPayment?: { amount: number; paidOn: string } | null
+  }
 ): Promise<VehicleDealState> {
   return financeRequest("POST", `/finance/vehicles/${vehicleId}/sale`, { body })
 }
 
-export async function removeSale(vehicleId: string): Promise<void> {
-  return financeRequest("DELETE", `/finance/vehicles/${vehicleId}/sale`)
+/** `withBuyerPayments`: also deletes the sold lead's payments; other buyers' money stays owed back. */
+export async function removeSale(vehicleId: string, options: { withBuyerPayments?: boolean } = {}): Promise<void> {
+  const query = options.withBuyerPayments ? "?withBuyerPayments=true" : ""
+  return financeRequest("DELETE", `/finance/vehicles/${vehicleId}/sale${query}`)
 }
 
 export async function addQuote(

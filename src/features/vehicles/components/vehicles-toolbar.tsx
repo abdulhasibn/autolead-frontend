@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useState, useTransition } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useEffect, useState } from "react"
+import { PendingLink } from "@/components/pending-link"
+import { useRouteNavigate } from "@/components/route-pending"
 import { LayoutGrid, List, Loader2, Search, SlidersHorizontal, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { NumericInput } from "@/components/ui/numeric-input"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { FilterSheet } from "@/components/filter-sheet"
 import { Toggle } from "@/components/ui/toggle"
@@ -20,6 +21,7 @@ import {
   type VehiclesSearchParams,
 } from "../search-params"
 import type { FuelType, Transmission } from "../types"
+import { formatCurrency } from "@/lib/format"
 import { formatKm } from "../utils"
 
 interface VehiclesToolbarProps {
@@ -31,7 +33,7 @@ interface VehiclesToolbarProps {
 
 type Draft = Pick<
   VehiclesSearchParams,
-  "makeId" | "modelId" | "fuel" | "transmission" | "yearMin" | "yearMax" | "kmMin" | "kmMax"
+  "makeId" | "modelId" | "fuel" | "transmission" | "yearMin" | "yearMax" | "kmMin" | "kmMax" | "priceMin" | "priceMax"
 >
 
 const fieldLabel = "text-[11px] font-medium tracking-wide text-subtle-foreground uppercase"
@@ -46,6 +48,8 @@ function toDraft(params: VehiclesSearchParams): Draft {
     yearMax: params.yearMax,
     kmMin: params.kmMin,
     kmMax: params.kmMax,
+    priceMin: params.priceMin,
+    priceMax: params.priceMax,
   }
 }
 
@@ -97,17 +101,14 @@ function rangeLabel(min: number | undefined, max: number | undefined, format: (n
 }
 
 export function VehiclesToolbar({ params, makes, models }: VehiclesToolbarProps) {
-  const router = useRouter()
-  const [isPending, startTransition] = useTransition()
+  const { isPending, navigate: go } = useRouteNavigate()
   const [search, setSearch] = useState(params.q ?? "")
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<Draft>(() => toDraft(params))
   const [draftModels, setDraftModels] = useState<ModelReadModel[]>(models)
 
   function navigate(next: Partial<VehiclesSearchParams>) {
-    startTransition(() => {
-      router.push(buildVehiclesHref({ ...params, ...next, page: 1 }))
-    })
+    go(buildVehiclesHref({ ...params, ...next, page: 1 }), { scroll: true })
   }
 
   // Debounce typing into the URL; the page re-renders on the server.
@@ -168,6 +169,13 @@ export function VehiclesToolbar({ params, makes, models }: VehiclesToolbarProps)
       clear: { kmMin: undefined, kmMax: undefined },
     })
   }
+  if (params.priceMin !== undefined || params.priceMax !== undefined) {
+    chips.push({
+      key: "price",
+      label: rangeLabel(params.priceMin, params.priceMax, formatCurrency),
+      clear: { priceMin: undefined, priceMax: undefined },
+    })
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -218,7 +226,7 @@ export function VehiclesToolbar({ params, makes, models }: VehiclesToolbarProps)
               className="text-xs font-medium text-muted-foreground hover:text-primary pointer-coarse:h-10 pointer-coarse:px-2 pointer-coarse:text-sm"
               onClick={() => {
                 setOpen(false)
-                navigate({ makeId: undefined, modelId: undefined, fuel: [], transmission: [], yearMin: undefined, yearMax: undefined, kmMin: undefined, kmMax: undefined })
+                navigate({ makeId: undefined, modelId: undefined, fuel: [], transmission: [], yearMin: undefined, yearMax: undefined, kmMin: undefined, kmMax: undefined, priceMin: undefined, priceMax: undefined })
               }}
             >
               Reset
@@ -309,12 +317,23 @@ export function VehiclesToolbar({ params, makes, models }: VehiclesToolbarProps)
             <div className="space-y-1">
               <span className={fieldLabel}>Km driven</span>
               <div className="flex gap-1">
-                <Input aria-label="Minimum km" inputMode="numeric" placeholder="Min" className="font-mono-data h-9 text-xs"
+                <NumericInput aria-label="Minimum km" placeholder="Min" className="font-mono-data h-9 text-xs"
                   defaultValue={draft.kmMin ?? ""} key={`kmin-${open}`}
                   onChange={(e) => setDraft((d) => ({ ...d, kmMin: parseNumber(e.target.value) }))} />
-                <Input aria-label="Maximum km" inputMode="numeric" placeholder="Max" className="font-mono-data h-9 text-xs"
+                <NumericInput aria-label="Maximum km" placeholder="Max" className="font-mono-data h-9 text-xs"
                   defaultValue={draft.kmMax ?? ""} key={`kmax-${open}`}
                   onChange={(e) => setDraft((d) => ({ ...d, kmMax: parseNumber(e.target.value) }))} />
+              </div>
+            </div>
+            <div className="col-span-2 space-y-1">
+              <span className={fieldLabel}>Price (₹)</span>
+              <div className="flex gap-1">
+                <NumericInput aria-label="Minimum price" placeholder="Min" className="font-mono-data h-9 text-xs"
+                  defaultValue={draft.priceMin ?? ""} key={`pmin-${open}`}
+                  onChange={(e) => setDraft((d) => ({ ...d, priceMin: parseNumber(e.target.value) }))} />
+                <NumericInput aria-label="Maximum price" placeholder="Max" className="font-mono-data h-9 text-xs"
+                  defaultValue={draft.priceMax ?? ""} key={`pmax-${open}`}
+                  onChange={(e) => setDraft((d) => ({ ...d, priceMax: parseNumber(e.target.value) }))} />
               </div>
             </div>
           </div>
@@ -333,9 +352,7 @@ export function VehiclesToolbar({ params, makes, models }: VehiclesToolbarProps)
           className="text-xs font-medium text-muted-foreground hover:text-primary"
           onClick={() => {
             setSearch("")
-            startTransition(() =>
-              router.push(buildVehiclesHref({ status: params.status, layout: params.layout }))
-            )
+            go(buildVehiclesHref({ status: params.status, layout: params.layout }), { scroll: true })
           }}
         >
           Clear all
@@ -348,7 +365,9 @@ export function VehiclesToolbar({ params, makes, models }: VehiclesToolbarProps)
           const Icon = layout === "grid" ? LayoutGrid : List
           const active = params.layout === layout
           return (
-            <Link
+            <PendingLink
+              spinner={false}
+              scroll={false}
               key={layout}
               href={buildVehiclesHref({ ...params, layout })}
               aria-label={layout === "grid" ? "Card view" : "Table view"}
@@ -359,7 +378,7 @@ export function VehiclesToolbar({ params, makes, models }: VehiclesToolbarProps)
               )}
             >
               <Icon className="size-4" />
-            </Link>
+            </PendingLink>
           )
         })}
       </div>

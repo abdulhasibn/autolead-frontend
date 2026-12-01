@@ -6,7 +6,7 @@ import { Money } from "./money"
 type WindowKey = keyof Pick<SummaryWindow, "sales" | "netProfit" | "businessExpenses" | "cashIn" | "cashOut">
 
 const COMPARE: Array<{ key: WindowKey; label: string; lowerIsBetter?: boolean; tone?: boolean }> = [
-  { key: "sales", label: "Sales" },
+  { key: "sales", label: "Sales (purchased cars)" },
   { key: "netProfit", label: "Net profit", tone: true },
   { key: "businessExpenses", label: "Business expenses", lowerIsBetter: true },
   { key: "cashIn", label: "Cash in" },
@@ -74,6 +74,11 @@ export function MonthComparisonTiles({ summary, compact = false }: { summary: Fi
               <span>
                 vs <Money value={summary.lastMonth[c.key]} />
               </span>
+              {c.key === "sales" && summary.thisMonth.commissions > 0 && (
+                <span className="w-full">
+                  plus <Money value={summary.thisMonth.commissions} /> commission earned
+                </span>
+              )}
             </span>
           }
         >
@@ -87,13 +92,26 @@ export function MonthComparisonTiles({ summary, compact = false }: { summary: Fi
 export function PositionTiles({ summary }: { summary: FinanceSummary }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-      <Tile label="Money in stock" href="/finance/reports?tab=stock" footer="Landing cost of unsold cars">
+      <Tile label="Paid out on unsold cars" href="/finance/reports?tab=stock" footer="Cash paid out on unsold cars">
         <Money value={summary.moneyInStock} />
       </Tile>
       <Tile label="Owed to sellers" href="/finance/reports?tab=dues" footer="Still to pay sellers and owners">
         <Money value={summary.owedToSellers} />
       </Tile>
-      <Tile label="Owed by buyers" href="/finance/reports?tab=dues" footer="Sale price still to collect">
+      <Tile
+        label="Owed by buyers"
+        href="/finance/reports?tab=dues"
+        footer={
+          <>
+            Sale price still to collect
+            {summary.owedBackToBuyers > 0 && (
+              <span className="block" data-testid="owed-back-to-buyers">
+                Owed back to buyers <Money value={summary.owedBackToBuyers} />
+              </span>
+            )}
+          </>
+        }
+      >
         <Money value={summary.owedByBuyers} />
       </Tile>
       <Tile

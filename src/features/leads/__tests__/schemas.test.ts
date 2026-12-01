@@ -4,6 +4,7 @@ import {
   completeFollowUpFormSchema,
   createLeadFormSchema,
   createLeadSchema,
+  editLeadFormSchema,
   leadPreferenceFormSchema,
   leadPreferenceSchema,
   scheduleFollowUpFormSchema,
@@ -76,6 +77,10 @@ describe("createLeadFormSchema", () => {
     expect(result.tradeInRequired).toBe(false)
   })
 
+  it("accepts a budget typed with Indian commas", () => {
+    expect(createLeadFormSchema.parse({ ...baseForm, budget: "6,50,000" }).budget).toBe(650000)
+  })
+
   it("rejects bad phone, email, budget and missing source", () => {
     const result = createLeadFormSchema.safeParse({
       ...baseForm,
@@ -90,6 +95,24 @@ describe("createLeadFormSchema", () => {
   })
 })
 
+describe("budget limit", () => {
+  const fields = (schema: typeof createLeadFormSchema | typeof editLeadFormSchema, budget: string) => {
+    const r = schema.safeParse({ ...baseForm, budget })
+    return r.success ? [] : r.error.issues.map((i) => i.path[0])
+  }
+
+  it.each([createLeadFormSchema, editLeadFormSchema])("rejects a budget over ₹100 crore", (schema) => {
+    expect(fields(schema, "1000000000000")).toContain("budget")
+    expect(fields(schema, "1,00,00,00,001")).toContain("budget")
+  })
+
+  it.each([createLeadFormSchema, editLeadFormSchema])("accepts the maximum, zero and blank", (schema) => {
+    for (const ok of ["1000000000", "1,00,00,00,000", "0", "850000", ""]) {
+      expect(fields(schema, ok)).not.toContain("budget")
+    }
+  })
+})
+
 describe("createLeadFormSchema phone", () => {
   it.each(["9876543210", "98765 43210", "098765-43210", "919876543210", "+91 98765 43210"])(
     "reads %s as an Indian mobile number",
@@ -98,10 +121,10 @@ describe("createLeadFormSchema phone", () => {
     }
   )
 
-  it("keeps other E.164 numbers as typed", () => {
-    expect(createLeadFormSchema.parse({ ...baseForm, phone: "+447700900123" }).phone).toBe(
-      "+447700900123"
-    )
+  it.each(["1234500001", "+447700900123", "+911234567890"])("rejects %s: not an Indian mobile", (phone) => {
+    const result = createLeadFormSchema.safeParse({ ...baseForm, phone })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.message).toBe("Enter a 10-digit mobile number")
   })
 
   it.each(["987654321", "98765432101", "abcdefghij", "+0123"])("rejects %s", (phone) => {
@@ -135,6 +158,11 @@ describe("leadPreferenceFormSchema", () => {
       preferredMaxOwners: 0,
     })
     expect(leadPreferenceSchema.safeParse(result).success).toBe(true)
+  })
+
+  it("accepts max km typed with Indian commas", () => {
+    const result = leadPreferenceFormSchema.parse({ ...EMPTY_PREFERENCE_FORM, preferredKmMax: "1,20,000" })
+    expect(result.preferredKmMax).toBe(120000)
   })
 
   it("sends only the narrowest catalog pick", () => {
