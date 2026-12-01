@@ -108,8 +108,8 @@ jobs:
       - name: Start local Supabase (applies migrations)
         working-directory: backend
         run: |
-          npx --yes supabase@latest start -x studio,imgproxy,edge-runtime,logflare,vector,mailpit
-          npx --yes supabase@latest status -o env > "$RUNNER_TEMP/supabase.env"
+          npx --yes supabase@2.75.0 start -x studio,imgproxy,edge-runtime,logflare,vector,mailpit
+          npx --yes supabase@2.75.0 status -o env > "$RUNNER_TEMP/supabase.env"
 
       - name: Start backend API
         working-directory: backend
