@@ -51,10 +51,16 @@ function pick(src: Record<string, string>, keys: string[]): Record<string, strin
   return out
 }
 
+/**
+ * Production Supabase refs: the current prod (lms_prod, since 2026-12-01) and
+ * the retired one, so a stale .env can't reach either.
+ */
+const PROD_REFS = ["bdjatzdckahmixnlbfug", "tvfizfkunkcamrphrknc"]
+
 /** Safety: refuse to run against the production Supabase project. */
 export function assertNotProd(): void {
   const url = process.env.SUPABASE_URL ?? ""
-  if (url.includes("tvfizfkunkcamrphrknc")) {
+  if (PROD_REFS.some((ref) => url.includes(ref))) {
     throw new Error("E2E: SUPABASE_URL points at production (lms_prod). Refusing to run.")
   }
 }

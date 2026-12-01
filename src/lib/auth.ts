@@ -2,6 +2,7 @@ import NextAuth from "next-auth"
 import Credentials from "next-auth/providers/credentials"
 import { z } from "zod"
 import { env } from "@/lib/env"
+import { fetchAuthApi } from "@/lib/auth-api"
 import type { UserRole } from "@/types/auth"
 
 const credentialsSchema = z.object({
@@ -55,7 +56,8 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
         const parsed = credentialsSchema.safeParse(credentials)
         if (!parsed.success) return null
 
-        const res = await fetch(`${env.API_BASE_URL}/auth/login`, {
+        // API down or 5xx throws ApiUnavailableError, so the form doesn't say "wrong password".
+        const res = await fetchAuthApi(`${env.API_BASE_URL}/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(parsed.data),
@@ -69,7 +71,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
           expiresIn?: number
         }
 
-        const meRes = await fetch(`${env.API_BASE_URL}/auth/me`, {
+        const meRes = await fetchAuthApi(`${env.API_BASE_URL}/auth/me`, {
           headers: { Authorization: `Bearer ${data.accessToken}` },
         })
         if (!meRes.ok) return null

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { signIn } from "next-auth/react"
+import { loginErrorMessage } from "@/lib/login-error"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -43,8 +44,9 @@ export function LoginForm() {
         redirect: false,
       })
 
-      if (result?.error) {
-        setAuthError("Invalid email or password. Please try again.")
+      const message = loginErrorMessage(result)
+      if (message) {
+        setAuthError(message)
         return
       }
 
@@ -72,7 +74,7 @@ export function LoginForm() {
 
       {/* Auth error banner */}
       {authError && (
-        <div className="mb-5 p-3.5 rounded-[4px] bg-destructive/10 border border-destructive/20 flex items-start gap-2.5 text-xs text-destructive">
+        <div role="alert" className="mb-5 p-3.5 rounded-[4px] bg-destructive/10 border border-destructive/20 flex items-start gap-2.5 text-xs text-destructive">
           <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
           </svg>

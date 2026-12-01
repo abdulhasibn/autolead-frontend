@@ -115,7 +115,7 @@ export class Api {
   // ---------- seed helpers ----------
   async createOwner(prefix: string, over: Record<string, unknown> = {}): Promise<Owner> {
     return this.ok<Owner>("POST", "/owners", {
-      fullName: `Owner ${prefix} ${randomInt(1000, 9999)}`,
+      fullName: `Owner ${prefix} ${randomInt(100000, 999999)}`,
       phone: randomPhone(),
       city: "Bengaluru",
       ...over,
@@ -145,7 +145,7 @@ export class Api {
 
   async createLead(prefix: string, over: Record<string, unknown> = {}): Promise<Lead> {
     const body = {
-      fullName: `Lead ${prefix} ${randomInt(1000, 9999)}`,
+      fullName: `Lead ${prefix} ${randomInt(100000, 999999)}`,
       phone: randomPhone(),
       source: "phone",
       budget: 800000,

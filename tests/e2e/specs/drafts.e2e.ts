@@ -170,7 +170,8 @@ test.describe("form drafts", () => {
     await d.getByRole("button", { name: "Continue" }).click()
     await d.getByLabel("Max budget (₹)").fill("650000")
     await expect(d.getByLabel("Max budget (₹)")).toHaveValue("6,50,000")
-    await waitForDraft(page, "lead:create")
+    // A draft already exists from step 1; wait for the save that holds the budget.
+    await waitForDraftWith(page, "lead:create", /6,?50,?000/)
     await page.reload()
     d = await openNewLead(page)
     await expect(restoredBanner(d)).toBeVisible()
