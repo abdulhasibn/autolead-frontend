@@ -190,17 +190,20 @@ test.describe("owners", () => {
   })
 
   test("@regression OWN-14 pagination: page 2 has the rest, no overlap", async ({ page, api, e2e }) => {
-    const tag = `Pg${e2e.prefix.slice(-5)}`
+    // Unique per attempt: a retry must not find the 27 owners of the failed one.
+    const tag = `Pg${e2e.prefix.slice(-5)}${Math.random().toString(36).slice(2, 6)}`
     test.setTimeout(120_000)
     await Promise.all(
       Array.from({ length: 27 }, (_, i) => api.createOwner(e2e.prefix, { fullName: `Owner ${tag} ${String(i).padStart(2, "0")}` }))
     )
     await page.goto(`/owners?q=${tag}`)
     const names = page.getByRole("link", { name: new RegExp(`Owner ${tag}`) })
-    await expect(page.getByText("Page 1 of 2")).toBeVisible()
+    // Scoped: while the page streams in, React keeps a hidden copy of the pager.
+    const pager = page.getByRole("navigation", { name: "pagination" })
+    await expect(pager.getByText("Page 1 of 2")).toBeVisible()
     const first = await names.allTextContents()
     await page.getByLabel("Go to next page").click()
-    await expect(page.getByText("Page 2 of 2")).toBeVisible()
+    await expect(pager.getByText("Page 2 of 2")).toBeVisible()
     await expect(names.first()).not.toHaveText(first[0]!)
     const second = await names.allTextContents()
     expect(first.length + second.length).toBe(27)

@@ -6,6 +6,19 @@ Status values: **open** (failing, not yet picked up) · **in progress** (fix PR 
 
 ---
 
+## 2026-12-03: release gate run 47005394501 (PR #118, dev → main)
+
+OWN-14 and AUTH-08 (`/finance`) failed after all retries. Neither is an app bug or caused by #117. Branch `fix/e2e-gate-auth08-own14`:
+
+| Case | Cause | Kind | Fix |
+|---|---|---|---|
+| OWN-14 | Attempt 1 hit the pre-existing client-side `removeChild` crash on the owners page (follow-up, not fixed here). Retries could never pass: each attempt created 27 more owners under the same tag, so attempt 2 saw "Page 1 of 3". `getByText("Page 1 of 2")` could also match the hidden copy React keeps while the page streams in | stale test | tag is unique per attempt; pager text scoped to the pagination nav |
+| AUTH-08 `/finance` | CI sets up the vault in global setup, and finance sessions belong to one browser token, so a fresh sign-in always lands on `/finance/unlock`. `/finance` shows for ~250 ms first; the test only passed when `toHaveURL` polled during that window | stale test | expects `/finance/unlock` or `/finance/setup` |
+
+Locally (prod build, dev API, 2 retries): owners + auth specs 46 passed, 1 flaky (AUTH-15 on `chromium-slow-network`, passed on retry).
+
+---
+
 ## 2026-12-01: deployed-only failures (drafts, sign-out) and the `chromium-slow-network` project
 
 The full suite against prod (app.wheelsexperts.in) and dev (dev.wheelsexperts.in) failed DRAFT-01/02/03/04/05/08/09, AUTH-09 and AUTH-11, while the same tests passed on CI's localhost build. Both are app bugs that need real network latency to show. Fixed on branch `fix/deployed-drafts-and-signout`:
