@@ -74,7 +74,13 @@ test.describe("auth", () => {
         await page.getByLabel("Email address").fill(e2e.email)
         await page.getByLabel("Password", { exact: true }).fill(e2e.password)
         await page.getByRole("button", { name: /sign in/i }).click()
-        await expect(page).toHaveURL(new RegExp(`${target}$`))
+        if (path === "/finance") {
+          // Back to /finance, which then asks for the vault: a fresh sign-in has
+          // no finance session. /finance itself only shows for a moment.
+          await expect(page).toHaveURL(/\/finance\/(unlock|setup)(\?|$)/)
+        } else {
+          await expect(page).toHaveURL(new RegExp(`${target}$`))
+        }
       })
     }
 

@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test"
 import { AUTH_FILE } from "./tests/e2e/paths"
+import type { E2EOptions } from "./tests/e2e/fixtures"
 import { loadLocalEnv } from "./tests/e2e/support/env"
 
 loadLocalEnv()
@@ -18,7 +19,7 @@ const runApiDown = isCI || !!process.env.E2E_API_DOWN
 const browser = isCI ? {} : { channel: "chrome" as const }
 const desktop = { ...devices["Desktop Chrome"], ...browser }
 
-export default defineConfig({
+export default defineConfig<E2EOptions>({
   testDir: "./tests/e2e",
   testMatch: ["**/*.e2e.ts", "**/*.setup.ts"],
   globalSetup: "./tests/e2e/global-setup.ts",
@@ -47,6 +48,17 @@ export default defineConfig({
       testMatch: /specs\/(?!site|finance|api-down).*\.e2e\.ts/,
       dependencies: ["setup"],
       use: { ...desktop, storageState: AUTH_FILE },
+    },
+    {
+      // Deployed builds answer in hundreds of ms; localhost in a few. Re-runs
+      // the specs whose bugs hid behind that (drafts saved before the session
+      // loads, sign-out racing in-flight prefetches) with deployed-like latency.
+      name: "chromium-slow-network",
+      testMatch: /specs\/(drafts|auth)\.e2e\.ts/,
+      // Drafts, and the session tests (sign-out, Back, second tab, reload).
+      grep: /DRAFT-|AUTH-(09|10|11|15)\b/,
+      dependencies: ["setup"],
+      use: { ...desktop, storageState: AUTH_FILE, latencyMs: 300 },
     },
     {
       // Finance shares one vault and its lockout counter: one test at a time.

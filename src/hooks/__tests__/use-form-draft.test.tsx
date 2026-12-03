@@ -108,6 +108,105 @@ describe("useFormDraft", () => {
   })
 })
 
+describe("edits made before drafts are ready", () => {
+  // Deployed builds: the dialog opens and the user types before the client
+  // has fetched the session, so the draft key is still null.
+  it("saves what was typed before the session loaded", async () => {
+    userId = undefined
+    const hook = renderHook(() => useDraftedForm(true))
+    act(() => {
+      hook.result.current.form.setValue("name", "Typed early")
+      hook.result.current.form.setValue("km", "9,000")
+    })
+
+    userId = "user-1"
+    hook.rerender()
+
+    await waitFor(async () =>
+      expect((await getDraft<Values>("u:user-1:vehicle:create"))?.values).toEqual({ name: "Typed early", km: "9,000" })
+    )
+  })
+
+  it("saves what was typed while the stored draft was still loading", async () => {
+    const hook = renderHook(() => useDraftedForm(true))
+    // Same tick as mount: the (empty) load hasn't resolved yet.
+    act(() => hook.result.current.form.setValue("name", "Fast typist"))
+    await waitFor(async () =>
+      expect((await getDraft<Values>("u:user-1:vehicle:create"))?.values.name).toBe("Fast typist")
+    )
+  })
+
+  it("saves an early edit even when the form was closed before the session loaded", async () => {
+    userId = undefined
+    const hook = renderHook(({ open }) => useDraftedForm(open), { initialProps: { open: true } })
+    act(() => hook.result.current.form.setValue("name", "Typed then closed"))
+    hook.rerender({ open: false })
+
+    userId = "user-1"
+    hook.rerender({ open: false })
+
+    await waitFor(async () =>
+      expect((await getDraft<Values>("u:user-1:vehicle:create"))?.values.name).toBe("Typed then closed")
+    )
+  })
+
+  it("an early edit on a closed form never overwrites a stored draft", async () => {
+    await putDraft("u:user-1:vehicle:create", { name: "Stored", km: "1" })
+    userId = undefined
+    const hook = renderHook(({ open }) => useDraftedForm(open), { initialProps: { open: true } })
+    act(() => hook.result.current.form.setValue("name", "Early"))
+    hook.rerender({ open: false })
+
+    userId = "user-1"
+    hook.rerender({ open: false })
+    await new Promise((r) => setTimeout(r, 100))
+    expect((await getDraft<Values>("u:user-1:vehicle:create"))?.values.name).toBe("Stored")
+  })
+
+  it("restores a stored draft instead of saving over it", async () => {
+    await putDraft("u:user-1:vehicle:create", { name: "Stored", km: "1" })
+    userId = undefined
+    const hook = renderHook(() => useDraftedForm(true))
+    act(() => hook.result.current.form.setValue("name", "Early"))
+
+    userId = "user-1"
+    hook.rerender()
+
+    await waitFor(() => expect(hook.result.current.draft.restoredAt).not.toBeNull())
+    expect(hook.result.current.form.getValues()).toEqual({ name: "Stored", km: "1" })
+    await new Promise((r) => setTimeout(r, 500))
+    expect((await getDraft<Values>("u:user-1:vehicle:create"))?.values).toEqual({ name: "Stored", km: "1" })
+  })
+
+  it("does not save edits after clear() even if the session arrives later", async () => {
+    userId = undefined
+    const hook = renderHook(() => useDraftedForm(true))
+    act(() => hook.result.current.draft.clear())
+    act(() => hook.result.current.form.setValue("name", "After submit"))
+
+    userId = "user-1"
+    hook.rerender()
+    await new Promise((r) => setTimeout(r, 500))
+    expect(await getDraft("u:user-1:vehicle:create")).toBeNull()
+  })
+
+  it("plain-state drafts typed before the session loaded are saved too", async () => {
+    userId = undefined
+    const hook = renderHook(() => {
+      const [value, setValue] = useState("")
+      const key = useDraftKey("vehicle:mark-sold", "v1")
+      const draft = useStateDraft(key, true, value, setValue, "")
+      return { value, setValue, draft }
+    })
+    act(() => hook.result.current.setValue("Paid in cash"))
+
+    userId = "user-1"
+    hook.rerender()
+
+    await waitFor(async () => expect((await getDraft("u:user-1:vehicle:mark-sold:v1"))?.values).toBe("Paid in cash"))
+  })
+})
+
 describe("useStateDraft", () => {
   it("saves plain state that differs from the initial value", async () => {
     const { result } = renderHook(() => {
