@@ -6,6 +6,19 @@ Status values: **open** (failing, not yet picked up) · **in progress** (fix PR 
 
 ---
 
+## 2026-12-01: deployed-only failures (drafts, sign-out) and the `chromium-slow-network` project
+
+The full suite against prod (app.wheelsexperts.in) and dev (dev.wheelsexperts.in) failed DRAFT-01/02/03/04/05/08/09, AUTH-09 and AUTH-11, while the same tests passed on CI's localhost build. Both are app bugs that need real network latency to show. Fixed on branch `fix/deployed-drafts-and-signout`:
+
+| Case | Cause | Fix |
+|---|---|---|
+| DRAFT-01..09 | The client fetches the session after hydration (~1-2 s on a deployed build). Until then the draft key is null, and edits typed in that window (or while the stored draft loads, or before closing the form) were dropped | `use-form-draft.ts` keeps the latest early edit and saves it once the key is known and no stored draft exists |
+| AUTH-09, AUTH-11 | The sign-out POST deletes the Auth.js cookie, but RSC prefetches sent just before it (Next re-prefetches when the sign-out Server Action changes a cookie) return afterwards, and the auth proxy re-issues the session cookie on every response. The session came back: Back showed `/leads`, a second tab opened `/owners`. The API had already revoked the session, so pages rendered "Couldn't load", with no data | sign-out leaves an httpOnly `al_signed_out` marker; the `jwt` callback drops any session signed in at or before it (`src/features/auth/signed-out.ts`) |
+
+Suite change: `latencyMs` fixture option (Chromium network emulation, also `E2E_LATENCY_MS`) and a `chromium-slow-network` project that re-runs the drafts and session tests (DRAFT-*, AUTH-09/10/11/15) at 300 ms. Against a localhost production build on `dev` it fails 6 of 14 (AUTH-09, AUTH-11, DRAFT-01/04/05/08); with the fix, 14/14 pass.
+
+---
+
 ## 2026-12-01: first full CI regression run (gate run 46589466347)
 
 First end-to-end run of `regression.yml` in CI (after PR #113 fixed its setup): 207 passed, 6 failed, 1 flaky. Triage and fixes, branch `fix/regression-gate-failures`:

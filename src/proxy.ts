@@ -1,9 +1,9 @@
 import { auth } from "@/lib/auth"
-import { NextResponse } from "next/server"
+import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server"
 
 const PUBLIC_PATHS = ["/login", "/forgot-password"]
 
-export default auth((req) => {
+const authProxy = auth((req) => {
   const { pathname } = req.nextUrl
   const session = req.auth
 
@@ -35,6 +35,17 @@ export default auth((req) => {
   requestHeaders.set("x-pathname", pathname + req.nextUrl.search)
   return NextResponse.next({ request: { headers: requestHeaders } })
 })
+
+/**
+ * The auth config is lazy (it reads the signed-out marker per request), and
+ * with a lazy config next-auth's `auth(handler)` resolves to the middleware
+ * asynchronously, so it can't be the default export itself.
+ */
+export default async function proxy(req: NextRequest, ev: NextFetchEvent) {
+  const run = await authProxy
+  // Typed as a route handler; as a proxy next-auth forwards (req, event) as is.
+  return run(req, ev as unknown as Parameters<typeof run>[1])
+}
 
 export const config = {
   matcher: [
